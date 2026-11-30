@@ -1,30 +1,6 @@
-# TrainerBot Rehab — Hardware Wiring, Installation & Execution Guide
+# Santi's hardware notes
 
-This package splits your TurtleBot3 Burger into a **safety-first 3-device architecture**:
-
-- **TurtleBot3 Pi (1 GB RAM — Hardware + Safety + PID Motion):**
-  Runs `robot_bringup.launch.py`: OpenCR wheels, local LiDAR `/scan`, USB camera, smooth 50 Hz `servo_node`, driverless ALSA `speaker_node`, INMP441 `mic_node`, and **`robot_pid_controller_node`**.
-  Because the PID loop, LiDAR 0.35 m safety clamp, and a **0.6 s connection-loss watchdog** live directly on the Pi, the robot reacts at local bus speed and halts immediately if Wi-Fi drops.
-- **Laptop (WSL2 / Ubuntu 24.04 — AI & Vision "Brain"):**
-  Runs `laptop_brain.launch.py` (`vision_pose_node` for MediaPipe Pose, `rehab_coach_node`, `gemini_live_node` using `gemini-3.8-live`, and `rosbridge_server`) plus **native Node-RED** (no Docker).
-- **Phone (User Interface):**
-  Opens `http://<LAPTOP_IP>:1880/dashboard/page1` in any mobile browser.
-
-> **Privacy:** Only anonymized joint angles and exercise names are sent to Gemini — **zero video frames or personal identifiers**.
-
----
-
-## 1. Raspberry Pi Wiring Guide (INMP441 Mic + APKLVSR 3W 4Ω Speaker + Servo)
-
-### Important Note on Your Speaker (APKLVSR 3W 4Ω Passive 2-Wire Mini Speaker)
-Your APKLVSR speaker is a **passive 2-wire 4Ω, 3W dynamic speaker** (no driver software needed!).
-
-> **Electrical Safety Rule:**
-> - **Never wire a 4Ω passive speaker directly to a Raspberry Pi digital GPIO pin.** A 4Ω coil draws up to $3.3\text{V} / 4\Omega = 825\text{ mA}$, while a Pi GPIO pin is rated for **16 mA max** and can be permanently damaged.
-> - **Driverless Solution (Zero OS Drivers):**
->   - **Recommended (Full 3W Room Volume):** Connect the 2-wire speaker through a tiny **PAM8403 3W 4Ω mini amplifier board** (powered from Pi 5V Pin 2/4 and GND Pin 6) fed from the Pi's **3.5 mm audio jack** (or a plug-and-play USB sound card). Zero Linux audio drivers are needed — ALSA `"default"` drives it out of the box.
->   - **Quiet Bench Test Only (No Amp Board):** You can wire a 3.5 mm TRS plug directly (`Tip` → `+`, `Sleeve` → `-`) into the Pi's 3.5 mm headphone jack; it is electrically safe, though much quieter than 3W.
-> - **Servo Pin Rule:** Do **not** use GPIO 18 for a PWM servo because the INMP441 I2S microphone uses GPIO 18 (`BCLK`). Put your PWM servo signal wire on **GPIO 12 (Physical Pin 32)**.
+The diagram below records the wiring from Santi's WTrainer snapshot. The lab robot already has device settings. Confirm the installed microphone, speaker and servo variant with Santi before changing physical connections. A passive speaker requires a suitable audio output or amplifier. Keep the INMP441 on 3.3 V and the PWM servo signal on GPIO 12 when using I2S.
 
 ### Wiring Diagram
 
@@ -59,112 +35,29 @@ Your APKLVSR speaker is a **passive 2-wire 4Ω, 3W dynamic speaker** (no driver 
 | **INMP441 Mic** | `SCK` | Pin 12 | `GPIO 18` | I2S Bit Clock |
 | **INMP441 Mic** | `WS` | Pin 35 | `GPIO 19` | I2S Frame Clock |
 | **INMP441 Mic** | `SD` | Pin 38 | `GPIO 20` | I2S Data In |
-| **APKLVSR 2-Wire Speaker** | `+` / `-` | PAM8403 `L+`/`L-` (or 3.5 mm Tip/Sleeve) | **3.5 mm Audio Jack** | PAM8403 `5V` → Pin 2, `GND` → Pin 6 |
+| **APKLVSR 2-Wire Speaker** | `+` / `-` | PAM8403 amplifier output `L+`/`L-` | Pi audio jack feeds the amplifier input | Confirm which amplifier is installed on the lab robot. |
 | **Camera PWM Servo** *(if not Dynamixel)* | Signal | Pin 32 | `GPIO 12` | `servo_type:=pwm` (`VCC` → Pin 4, `GND` → Pin 14) |
 
-### One-Time Pi Audio & I2S Setup (Over SSH)
+## Optional deployment choices
+
+The [main demo](../README.md#start-the-demo) uses the Pi for ROS and the laptop for the dashboard. With a working Pi speaker, audio plays on the Pi. To borrow a laptop speaker or run perception on another machine, Santi's separate hardware and laptop launches are included. Use the same ROS domain and a network where the two native ROS installations can discover each other. Run a single owner for each device.
+
+- To borrow **only the laptop speaker**, add `enable_speaker:=false` to the Pi's `all_on_bot.launch.py` command. On a ROS laptop with this package installed, source its overlay, set `export ROS_DOMAIN_ID=108`, and run `ros2 run trainerbot_rehab speaker_node`. The SSH tunnel carries the dashboard connection. Audio in this mode also requires ROS discovery between machines.
+- In split mode, start `ros2 launch trainerbot_rehab robot_bringup.launch.py` on the Pi and `ros2 launch trainerbot_rehab laptop_brain.launch.py` on the ROS laptop. The latter starts the bridge and the laptop speaker. The dashboard can connect to that local bridge directly.
+- For the Pi launch options, use `ros2 launch trainerbot_rehab all_on_bot.launch.py --show-args`. The hardware launch accepts the ALSA devices and servo type. Retain the lab's working values.
+- For a local audio device inventory, `arecord -l` and `aplay -l` list inputs and outputs. The device list alone does not verify playback or recording.
+- Local voice recognition requires Vosk and its local speech model. Voice recognition, speech playback, and optional online coaching are separate features. The default exercise and report workflow runs offline.
+
+## Use the existing exercise camera environment
+
+In a Pi terminal with the integration workspace sourced, check `python3 -c "import rclpy, mediapipe, cv2"`. If those imports work and the pose model is present, use the normal launch. If MediaPipe is in Assaf's existing virtual environment, test it in the same terminal:
+
 ```bash
-sudo nano /boot/firmware/config.txt
-# Uncomment / add these lines:
-#   dtparam=i2s=on
-#   dtparam=audio=on
-#   dtoverlay=googlevoicehat-soundcard
-sudo apt update && sudo apt install -y alsa-utils espeak-ng python3-gpiozero
-sudo usermod -aG audio,gpio,video,dialout $USER
-sudo reboot
-```
-After reboot, force output to the 3.5 mm jack (driverless) and verify mic + speaker:
-```bash
-amixer cset numid=3 1          # Route ALSA playback to 3.5 mm jack (use 0 for auto)
-arecord -l                     # Note INMP441 card/device (usually plughw:0,0 or plughw:1,0)
-aplay -l                       # Note 3.5 mm Headphones/bcm2835 card
-espeak-ng "Speaker test ready"
+export TRAINERBOT_VISION_PYTHON="$HOME/trainerbot-elbow/.venv-compat/bin/python"
+export TRAINERBOT_VISION_LIBS="$HOME/trainerbot-elbow/native/usr/lib/aarch64-linux-gnu"
+LD_LIBRARY_PATH="$TRAINERBOT_VISION_LIBS:$LD_LIBRARY_PATH" "$TRAINERBOT_VISION_PYTHON" -c "import rclpy, sensor_msgs, cv2, mediapipe, trainerbot_rehab"
 ```
 
----
+After a successful import check, run the normal Pi launch in that terminal. These two settings apply only to the vision process. If the lab model lives elsewhere, set `POSE_LANDMARKER_MODEL_PATH` to its existing local `.task` file. For offline speech, the default Vosk model folder is `~/.cache/trainerbot_vosk/model`. An alternate folder can be selected with `VOSK_MODEL_PATH`.
 
-## 2. Full Build & Install Instructions
-
-### Step A — Laptop (Ubuntu 24.04 / WSL2)
-1. Clone the repository into your ROS 2 workspace as `trainerbot_rehab`:
-   ```bash
-   mkdir -p ~/turtlebot3_ws/src && cd ~/turtlebot3_ws/src
-   git clone https://github.com/SantiagoMartinezHernandez/WTrainer.git trainerbot_rehab
-   ```
-2. Install Python dependencies, `rosbridge_server`, and **native Node-RED** (no Docker):
-   ```bash
-   cd ~/turtlebot3_ws/src/trainerbot_rehab
-   pip install --break-system-packages -r requirements_laptop.txt
-   sudo apt update && sudo apt install -y ros-jazzy-rosbridge-server alsa-utils pulseaudio-utils espeak-ng nodejs npm python3-numpy
-   sudo npm install -g --unsafe-perm node-red
-   mkdir -p ~/.node-red && cd ~/.node-red
-   npm install @flowfuse/node-red-dashboard node-red-contrib-ros2-suite
-   ```
-3. Configure your secret `.env` safely (never committed to Git):
-   ```bash
-   cd ~/turtlebot3_ws/src/trainerbot_rehab
-   cp .env.example .env
-   nano .env   # Set GEMINI_API_KEY=..., GEMINI_LIVE_MODEL=gemini-3.8-live, ROS_DOMAIN_ID=108, ROBOT_IP=...
-   ```
-4. Build on the Laptop:
-   ```bash
-   cd ~/turtlebot3_ws
-   source /opt/ros/jazzy/setup.bash
-   colcon build --symlink-install --packages-select trainerbot_rehab
-   source install/setup.bash
-   ```
-
-### Step B — TurtleBot3 Raspberry Pi
-1. SSH into the Pi and clone directly from GitHub:
-   ```bash
-   ssh ubuntu@<ROBOT_IP>
-   mkdir -p ~/turtlebot3_ws/src && cd ~/turtlebot3_ws/src
-   git clone https://github.com/SantiagoMartinezHernandez/WTrainer.git trainerbot_rehab
-   ```
-2. Install lightweight Pi dependencies and build (no MediaPipe or Gemini SDK needed on the Pi!):
-   ```bash
-   sudo apt update && sudo apt install -y alsa-utils espeak-ng python3-gpiozero rpi.gpio-common ros-jazzy-usb-cam
-   cd ~/turtlebot3_ws
-   source /opt/ros/jazzy/setup.bash
-   colcon build --symlink-install --packages-select trainerbot_rehab
-   source install/setup.bash
-   ```
-
----
-
-## 3. Execution Steps
-
-1. Connect **TurtleBot3**, **Laptop**, and **Phone** to the same Wi-Fi (`ProFab`) with Laptop/WSL firewalls disabled.
-2. Run the master startup script on the **Laptop**:
-   ```bash
-   chmod +x ~/turtlebot3_ws/src/trainerbot_rehab/scripts/start_system.sh
-   bash ~/turtlebot3_ws/src/trainerbot_rehab/scripts/start_system.sh
-   ```
-   *(Or pass custom hardware flags on the Pi manually via `ros2 launch trainerbot_rehab robot_bringup.launch.py alsa_mic:=plughw:1,0 alsa_speaker:=default servo_type:=pwm`.)*
-3. Wait for the robot to play the **victory fanfare chime** and speak its welcome prompt.
-4. On your **Phone**, open the URL printed by the script:
-   `http://<LAPTOP_IP>:1880/dashboard/page1`
-5. Tap **Start Auto-Framing PID** to center the patient (the Pi handles PID motion, LiDAR 1 m spacing, and connection-loss failsafe locally), choose an exercise or tap **Suggest Me a Routine (AI)**, and say **"Stop"** anytime to halt immediately.
-
----
-
-## 4. Temporary Laptop Audio vs. Final MAX98357A Setup (In 2 Days)
-
-- **Right now (before MAX98357A arrives):**
-  `laptop_brain.launch.py` launches `speaker_node` on the **Laptop** (`enable_laptop_speaker:=true`) and `robot_bringup.launch.py` leaves the Pi speaker disabled (`enable_speaker:=false`). Every chime, local TTS cue, and `gemini-3.8-live` voice reply plays directly out of your Laptop speakers.
-  *(Make sure `alsa-utils` and `espeak-ng` are installed on the Laptop/WSL: `sudo apt install -y alsa-utils espeak-ng`.)*
-
-- **When your MAX98357A arrives:**
-  1. Wire the MAX98357A to the Pi:
-     - `VIN` → **Pin 2 (`5V`)** | `GND` → **Pin 6 (`GND`)**
-     - `BCLK` → **Pin 12 (`GPIO 18`)** *(shared with INMP441 `SCK`)*
-     - `LRC` → **Pin 35 (`GPIO 19`)** *(shared with INMP441 `WS`)*
-     - `DIN` → **Pin 40 (`GPIO 21`)**
-     - Screw your APKLVSR 2-wire speaker into **`+` (Red)** and **`-` (Black)** on the MAX98357A.
-  2. Flip the two flags to move audio back to the TurtleBot3:
-     ```bash
-     # On Pi:
-     ros2 launch trainerbot_rehab robot_bringup.launch.py enable_speaker:=true alsa_speaker:=default
-     # On Laptop:
-     ros2 launch trainerbot_rehab laptop_brain.launch.py enable_laptop_speaker:=false
-     ```
+The original [WTrainer repository](https://github.com/SantiagoMartinezHernandez/WTrainer) contains Santi's hardware setup history.

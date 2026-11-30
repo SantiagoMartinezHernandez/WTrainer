@@ -1,0 +1,13 @@
+# Only send the dashboard sources to Docker. Models and saved sessions stay local.
+**
+!exercise_app/
+!exercise_app/interface/
+!exercise_app/interface/**
+!exercise_app/reports/
+!exercise_app/reports/exercise_report.js
+!trainerbot_rehab/
+!trainerbot_rehab/dashboard/
+!trainerbot_rehab/dashboard/flows.json
+**/flows_cred.json
+**/.flows*.backup
+**/node_modules

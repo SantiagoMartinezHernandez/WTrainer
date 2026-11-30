@@ -361,7 +361,8 @@ class SpeakerNode(Node):
             except Exception as exc:
                 self.get_logger().warn(f"Cached TTS playback failed ({cached_path}): {exc}")
 
-        if self.tts_engine != "gtts" or not HAS_GTTS:
+        if (self.tts_engine != "gtts" or not HAS_GTTS
+                or os.environ.get("TRAINERBOT_ENABLE_ONLINE_TTS") != "1"):
             return False
 
         cache_dir = os.path.expanduser("~/.cache/trainerbot_tts")

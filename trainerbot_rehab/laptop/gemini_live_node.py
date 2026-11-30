@@ -5,8 +5,8 @@ Runs on the Laptop Brain using the `google-genai` SDK (`>= 2.3.0`).
 - Loads `GEMINI_API_KEY` safely from `.env` (never hardcodes or logs keys).
 - Streams 16 kHz mic PCM from `/trainerbot/audio_in` to Gemini Live.
 - Streams 24 kHz spoken audio back to `/trainerbot/audio_out` for the Pi speaker.
-- Enforces strict privacy: sends ONLY anonymized numeric landmark angles and
-  exercise metadata (never raw images, video, or personal identifiers).
+- An online session can send microphone audio and exercise measurements.
+  Local Vosk recognition works without an online session or API key.
 """
 
 import asyncio
@@ -18,11 +18,11 @@ import re
 import threading
 import time
 
-from dotenv import load_dotenv
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String, UInt8MultiArray
+from trainerbot_rehab.laptop.voice_commands import command_from_words
 
 try:
     import vosk
@@ -81,6 +81,10 @@ def _matches_wake_word(lower_text: str, tokens: list[str]) -> bool:
 
 def _load_env_safely():
     """Search common workspace locations for .env without overwriting existing env vars."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return None  # Exported variables work without python-dotenv.
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
         os.path.join(os.getcwd(), ".env"),
@@ -102,7 +106,9 @@ class GeminiLiveNode(Node):
     def __init__(self):
         super().__init__("gemini_live_node")
 
-        env_file = _load_env_safely()
+        # A saved API key alone must never start a billable session.
+        cloud_requested = os.environ.get("TRAINERBOT_ENABLE_GEMINI") == "1"
+        env_file = _load_env_safely() if cloud_requested else None
         self.declare_parameter("model", os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
         self.model = str(self.get_parameter("model").value)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -146,13 +152,13 @@ class GeminiLiveNode(Node):
         self._last_partial = ""
         self._pending_audio: list[bytes] = []
         self._gemini_online = False
-        self._gemini_configured = bool(HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
+        self._gemini_configured = bool(cloud_requested and HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
         self._vosk_lock = threading.Lock()
         self._vosk_recognizer = self._init_vosk()
 
         if not self._gemini_configured:
             self.get_logger().warn(
-                "Gemini Live disabled (missing GEMINI_API_KEY or google-genai); running in local/offline mode."
+                "Using local voice commands. Online Gemini Live is disabled or unavailable."
             )
         else:
             # Mark ready for on-demand sessions; flips False if network/quota fails.
@@ -468,7 +474,7 @@ class GeminiLiveNode(Node):
             if is_offline and not matched:
                 prompt_msg = (
                     "I am listening in offline lab mode. "
-                    "Say left elbow, right elbow, shoulder raise, core reach, details, routine, or stop."
+                    "Say pull-ups, dips, left elbow, right elbow, shoulder raise, core reach, details, routine, or stop."
                 )
                 self.coach_msg_pub.publish(String(data=prompt_msg))
                 self.tts_pub.publish(String(data=prompt_msg))
@@ -478,23 +484,7 @@ class GeminiLiveNode(Node):
         self._detect_voice_commands(lower_tx, tokens)
 
     def _detect_voice_commands(self, lower_text: str, tokens: list[str]) -> str | None:
-        cmd = None
-        if _matches_stop_word(lower_text, tokens):
-            cmd = "stop"
-        elif "more details" in lower_text or "explain more" in lower_text or "details" in tokens:
-            cmd = "more_details"
-        elif ("suggest" in lower_text and "routine" in lower_text) or "routine" in tokens:
-            cmd = "suggest_routine"
-        elif "left elbow" in lower_text:
-            cmd = "left_elbow_flexion"
-        elif "right elbow" in lower_text:
-            cmd = "right_elbow_flexion"
-        elif "shoulder" in tokens:
-            cmd = "shoulder_abduction"
-        elif "core" in tokens or "lean" in tokens:
-            cmd = "seated_core_lean"
-        elif any(w in tokens for w in ("start", "begin")):
-            cmd = "start"
+        cmd = "stop" if _matches_stop_word(lower_text, tokens) else command_from_words(tokens)
         if cmd:
             self.get_logger().info(f"Voice command detected -> /trainerbot/voice_command: {cmd}")
             self.voice_cmd_pub.publish(String(data=cmd))
