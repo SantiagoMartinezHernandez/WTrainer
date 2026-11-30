@@ -59,13 +59,13 @@ Connect the laptop to **ProFab**. Start one copy of the robot stack and one dash
      --mount "type=bind,source=$PWD/outputs/reports,target=/reports" trainerbot-ui:16
    ```
 
-Open the [TrainerBot dashboard](http://127.0.0.1:1880/dashboard/page1). For a first lab check, leave the robot stationary, choose **Pull-ups**, show a full elbow cycle, and press **End session**. Check the gauge, score, preview and saved report before testing manual drive in clear space.
+Open the [TrainerBot dashboard](http://127.0.0.1:1880/dashboard/page1). For a first lab check, leave the robot stationary, choose **Pull-ups**, straighten both arms, bend them and straighten them again. Press **End session**. Check the gauge, score, preview and saved report before testing manual drive in clear space.
 
 ## Use the controls
 
 The dashboard menu switches between [Assaf's exercise page](http://127.0.0.1:1880/dashboard/page1) and [Santi's controls](http://127.0.0.1:1880/dashboard/santi). Starting another exercise switches the active set on the robot. Opening a page only changes what you see.
 
-- **Pull-ups and Dips.** Keep the left shoulder, elbow and wrist visible from the side. One rep goes from at least 150° to 90° or less and back to at least 150°. Holding the position adds no reps. If tracking is lost, start a fresh cycle. Both exercises keep the base stationary. Press **End session** when finished.
+- **Pull-ups and Dips.** Position the camera so it can see both shoulders, elbows and wrists throughout the movement. A rep starts when both elbows reach at least 150°, continues when both reach 90° or less, and finishes when both return to at least 150°. If either arm disappears, start a fresh cycle. The gauge shows the left elbow and the camera panel shows both angles. The base stays stationary. Press **End session** when finished.
 - **Seated Forward Lean.** Start in your usual upright seated position with the camera fixed to your left and your shoulder, hip and knee visible. The first clear frame marks zero. The demo counts a rep after leaning forward at least 20° and returning within 5° of the starting posture. For rehabilitation use, have a physiotherapist choose the supported setup and range for the person.
 - **Guided exercises on Santi's page.** Choosing left or right elbow flexion, seated shoulder raise, or seated core reach also requests auto-framing, so clear the floor before selecting one. Use **Pause PID** to pause automatic wheel movement during the set. Each exercise has its own joint, thresholds, form cues and target in the [catalog](config/exercise_catalog.json). Reaching the target or pressing **STOP EXERCISE** finishes the guided set.
 - **Manual drive.** A drive button requests a short movement. Release the button or press the drive **Stop** to end the step. A held button times out after half a second. Auto-framing has its own start and pause controls on Santi's page. Pause follow before finishing the demo.
@@ -95,4 +95,4 @@ Cardús and colleagues (1989) measured the energy demands of chin-ups in a study
 
 For the dip counting rule, Kawabata and colleagues (2026) scored a parallel-bar dip when a wheelchair racer lowered from extended elbows to 90° and returned to extension. Their participants were competitive athletes with mixed impairments. TrainerBot uses 150° as a camera tolerance for extension. [Dip test protocol, page 5](https://journal.iusca.org/index.php/Journal/article/download/493/562#page=5)
 
-The score describes a **visible left-elbow cycle**. A single camera cannot verify chin clearance, load, assistance or shoulder position. The two cutoffs are demo settings in [exercise_set.py](exercise_app/exercises/exercise_set.py). Select an exercise setup and range with the participant and their rehabilitation clinician before using the counter for rehabilitation.
+The score describes a **visible bend and return of both elbows**. A single camera cannot verify chin clearance, load, assistance or shoulder position. The two cutoffs are demo settings in [exercise_set.py](exercise_app/exercises/exercise_set.py). Select an exercise setup and range with the participant and their rehabilitation clinician before using the counter for rehabilitation.

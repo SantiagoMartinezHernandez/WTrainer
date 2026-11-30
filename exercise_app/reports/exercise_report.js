@@ -57,6 +57,7 @@ async function createReportPdf(setRecord) {
     const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
     const exerciseName = exerciseNames[setRecord.exercise];
     const forwardLean = setRecord.exercise === "core_reach";
+    const trackedElbows = setRecord.counting_rule?.both_elbows_required ? "both elbows" : "left elbow";
     pdf.setTitle(exerciseName + " | TrainerBot exercise report");
     pdf.setAuthor("TrainerBot");
     const textColor = rgb(0.07, 0.18, 0.23);
@@ -81,7 +82,7 @@ async function createReportPdf(setRecord) {
 
         drawText("TRAINERBOT   /   EXERCISE REPORT", 42, 49, 10, boldFont, headingColor);
         drawText(exerciseName, 41, 99, 35, boldFont);
-        const subtitle = forwardLean ? "Camera-counted forward leans" : "Camera-counted left-elbow cycles";
+        const subtitle = forwardLean ? "Camera-counted forward leans" : `Camera-counted reps (${trackedElbows})`;
         drawText(subtitle, 43, 121, 12, regularFont, headingColor);
         drawText("Started   " + formatUtcTime(setRecord.started_at), 43, 141);
         drawText("Ended     " + formatUtcTime(setRecord.ended_at), 43, 156);

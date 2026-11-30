@@ -57,8 +57,8 @@ class RehabCoachNode(Node):
         for exercise_id, name in STATIONARY_EXERCISES.items():
             self.catalog[exercise_id] = {
                 "id": exercise_id, "name": name, "focus_joints": [11, 13, 15],
-                "goal": f"Record full left-elbow cycles during {name.lower()}.",
-                "cues": {"start": f"{name} started. Keep your left arm in view."},
+                "goal": f"Record a rep when both elbows straighten, bend and straighten again during {name.lower()}.",
+                "cues": {"start": f"{name} started. Keep both shoulders, elbows and wrists in view."},
             }
         self.catalog["core_reach"].update(
             focus_joints=[11, 23, 25],

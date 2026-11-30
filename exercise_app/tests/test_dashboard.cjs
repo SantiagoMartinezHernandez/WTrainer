@@ -14,7 +14,7 @@ const save = require("../reports/exercise_report.js");
 
 const byId = new Map(flow.map(n => [n.id, n]));
 const exercises = [
-    { id: "pull_up", name: "Pull-ups", thresholds: { extended_degrees: 150, bent_degrees: 90 } },
+    { id: "pull_up", name: "Pull-ups", thresholds: { extended_degrees: 150, bent_degrees: 90, both_elbows_required: true } },
     { id: "dip", name: "Dips", thresholds: { extended_degrees: 150, bent_degrees: 90 } },
     { id: "core_reach", name: "Seated Forward Lean", thresholds: { lean_degrees: 20, return_degrees: 5 } }
 ];

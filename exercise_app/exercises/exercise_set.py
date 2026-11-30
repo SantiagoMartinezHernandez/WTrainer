@@ -31,25 +31,26 @@ class ExerciseSet:
         self.waiting_for = "start_posture"
         self.rep_start_seconds = None
 
-    def count_rep_if_complete(self, angle_degrees):
+    def count_rep_if_complete(self, angle_degrees, right_elbow_degrees=None):
         """Check one frame and tell the game when to publish a new score.
 
         A rep starts at rest, reaches the target and returns to rest.
-        For dips that can look like 160°, 85°, 155°. For a forward lean,
+        For dips both elbows go through those postures together. For a forward lean,
         the readings are measured from the seated start, for example 0°, 22°, 3°.
         """
-        if angle_degrees is None:
+        forward_lean = self.exercise_id == "core_reach"
+        if angle_degrees is None or (not forward_lean and right_elbow_degrees is None):
             # A tracking gap breaks the current movement. Completed reps stay in the list.
             self.waiting_for = "start_posture"
             self.rep_start_seconds = None
             return False
 
-        if self.exercise_id == "core_reach":
+        if forward_lean:
             at_start = abs(angle_degrees) <= RETURN_TOLERANCE_DEGREES
             at_target = angle_degrees >= FORWARD_LEAN_DEGREES
         else:
-            at_start = angle_degrees >= EXTENDED_DEGREES
-            at_target = angle_degrees <= BENT_DEGREES
+            at_start = angle_degrees >= EXTENDED_DEGREES and right_elbow_degrees >= EXTENDED_DEGREES
+            at_target = angle_degrees <= BENT_DEGREES and right_elbow_degrees <= BENT_DEGREES
 
         elapsed_seconds = round(monotonic() - self.stopwatch_start, 3)
         if at_start:
@@ -102,7 +103,11 @@ class ExerciseSet:
                 "return_degrees": RETURN_TOLERANCE_DEGREES,
             }
         else:
-            counting_rule = {"extended_degrees": EXTENDED_DEGREES, "bent_degrees": BENT_DEGREES}
+            counting_rule = {
+                "extended_degrees": EXTENDED_DEGREES,
+                "bent_degrees": BENT_DEGREES,
+                "both_elbows_required": True,
+            }
         return {
             "session_id": self.session_id,
             "exercise": self.exercise_id,

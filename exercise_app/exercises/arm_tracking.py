@@ -1,4 +1,4 @@
-"""Read MediaPipe landmarks and draw the measured left arm."""
+"""Read MediaPipe landmarks and draw both measured arms."""
 
 import os
 from pathlib import Path
@@ -49,29 +49,26 @@ def find_visible_pose_pixels(frame, pose_detector, landmark_indices):
     return tuple(landmark_to_pixel(point, width, height) for point in points)
 
 
-def find_visible_left_arm(frame, pose_detector):
-    """Find the shoulder, elbow and wrist of the first person in the picture."""
-    # MediaPipe's indices for the left shoulder, elbow and wrist.
-    return find_visible_pose_pixels(frame, pose_detector, (11, 13, 15))
-
-
-def measure_angle_and_draw_arm(frame, pose_detector):
-    """Return the elbow angle (or None). Draw directly onto the dashboard's preview frame."""
+def measure_elbow_angles_and_draw_arms(frame, pose_detector):
+    """Measure both elbows in one camera frame and draw them on the preview."""
     import cv2
 
-    left_arm_pixels = find_visible_left_arm(frame, pose_detector)
-    if left_arm_pixels is None:
-        return None
+    # Shoulder, elbow, wrist for the left arm, then the same three for the right.
+    points = find_visible_pose_pixels(frame, pose_detector, (11, 13, 15, 12, 14, 16))
+    if points is None:
+        return None, None
 
-    shoulder, elbow, wrist = left_arm_pixels
-    angle_degrees = elbow_angle_degrees(shoulder, elbow, wrist)
-    if angle_degrees is None:
-        return None
+    left_arm, right_arm = points[:3], points[3:]
+    left_angle = elbow_angle_degrees(*left_arm)
+    right_angle = elbow_angle_degrees(*right_arm)
+    if left_angle is None or right_angle is None:
+        return None, None
 
     arm_color_bgr = (0, 255, 0)
-    cv2.line(frame, shoulder, elbow, arm_color_bgr, 3)
-    cv2.line(frame, elbow, wrist, arm_color_bgr, 3)
-    for point in left_arm_pixels:
-        cv2.circle(frame, point, 6, arm_color_bgr, -1)
+    for shoulder, elbow, wrist in (left_arm, right_arm):
+        cv2.line(frame, shoulder, elbow, arm_color_bgr, 3)
+        cv2.line(frame, elbow, wrist, arm_color_bgr, 3)
+        for point in (shoulder, elbow, wrist):
+            cv2.circle(frame, point, 6, arm_color_bgr, -1)
 
-    return angle_degrees
+    return left_angle, right_angle

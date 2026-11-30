@@ -15,7 +15,7 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
-from .arm_tracking import create_pose_detector, measure_angle_and_draw_arm
+from .arm_tracking import create_pose_detector, measure_elbow_angles_and_draw_arms
 from .forward_lean_angle import measure_lean_and_draw_torso
 from .exercise_set import EXERCISE_NAMES, ExerciseSet
 
@@ -47,20 +47,22 @@ class ExerciseNode(Node):
         """Measure the chosen movement, update the set and show the picture."""
         if self.current_set.exercise_id == "core_reach":
             angle = self.measure_core_reach(camera_frame)
+            rep_completed = self.current_set.count_rep_if_complete(angle)
             status = "Show your left shoulder, hip and knee from the side."
             preview_angle = None
             if angle is not None:
                 preview_angle = max(0, angle)  # The gauge shows forward lean only.
                 status = f"Forward lean: {preview_angle:.0f}°"
         else:
-            angle = measure_angle_and_draw_arm(camera_frame, self.pose_detector)
-            preview_angle = angle
-            status = "Show your left shoulder, elbow and wrist."
-            if angle is not None:
-                status = f"Left elbow: {angle:.0f}°"
+            left, right = measure_elbow_angles_and_draw_arms(camera_frame, self.pose_detector)
+            rep_completed = self.current_set.count_rep_if_complete(left, right)
+            preview_angle = left  # Keep the single gauge on the left elbow.
+            status = "Show both shoulders, elbows and wrists."
+            if left is not None and right is not None:
+                status = f"Left elbow: {left:.0f}° (gauge) · Right elbow: {right:.0f}°"
 
         # Both measurements use the same start → target → return rep counter.
-        if self.current_set.count_rep_if_complete(angle):
+        if rep_completed:
             self.publish_score()
 
         # Check every processed frame for reps. Send at most five previews per

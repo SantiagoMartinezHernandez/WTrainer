@@ -24,7 +24,7 @@ class ExerciseNodeTests(unittest.TestCase):
         self.enterContext(patch.multiple(Node, create_publisher=lambda *args: Mock(),
                                          create_subscription=Mock(), get_logger=Mock()))
         self.detector = self.enterContext(patch("exercise_app.exercises.exercise_node.create_pose_detector"))
-        self.measure = self.enterContext(patch("exercise_app.exercises.exercise_node.measure_angle_and_draw_arm"))
+        self.measure = self.enterContext(patch("exercise_app.exercises.exercise_node.measure_elbow_angles_and_draw_arms"))
         self.node = ExerciseNode()
         _, jpeg = cv2.imencode(".jpg", np.zeros((8, 12, 3), dtype=np.uint8))
         self.frame = CompressedImage(format="jpeg", data=jpeg.tobytes())
@@ -37,13 +37,18 @@ class ExerciseNodeTests(unittest.TestCase):
 
     def test_frame_to_gauge_and_one_complete_rep(self):
         self.select(id="pull_up", session_id="selection-1")
-        self.measure.side_effect = [160, 85, 155]
+        self.measure.side_effect = [(160, 160), (85, 110), (155, 155),
+                                    (85, 90), (None, None), (155, 155),
+                                    (85, 90), (155, 170)]
         self.select(id="pull_up", session_id="selection-1")
-        with patch("exercise_app.exercises.exercise_node.monotonic", side_effect=[5, 6, 7]):
-            for _ in range(3):
+        with patch("exercise_app.exercises.exercise_node.monotonic", side_effect=range(5, 13)):
+            for _ in range(7):
                 self.node.on_frame(self.frame)
+                self.assertEqual(self.records()[-1]["rep_count"], 0)
+            self.node.on_frame(self.frame)
         preview = json.loads(self.node.preview.publish.call_args.args[0].data)
         self.assertEqual(preview["angle_degrees"], 155)
+        self.assertIn("Right elbow: 170", preview["status"])
         self.assertTrue(preview["image"])
         self.select()
         self.select()  # Repeated Stop must not save another report.
