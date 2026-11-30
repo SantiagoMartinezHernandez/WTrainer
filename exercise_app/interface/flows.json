@@ -59,7 +59,7 @@
             {
                 "name": "Default",
                 "px": 0,
-                "cols": 3
+                "cols": 6
             },
             {
                 "name": "Tablet",
@@ -91,7 +91,7 @@
         "width": 6,
         "height": 4,
         "order": 1,
-        "showTitle": false,
+        "showTitle": true,
         "className": "",
         "visible": true,
         "disabled": false,
@@ -198,7 +198,7 @@
         "z": "c3799b409478841a",
         "name": "Measured angle",
         "group": "d9cd761a04ee5710",
-        "order": 3,
+        "order": 2,
         "value": "payload",
         "valueType": "msg",
         "width": 6,
@@ -241,7 +241,7 @@
         "group": "2401841e93bdb44b",
         "name": "Choose pull-ups",
         "label": "Pull-ups",
-        "order": 2,
+        "order": 1,
         "width": 3,
         "height": 1,
         "emulateClick": false,
@@ -280,7 +280,7 @@
         "group": "2401841e93bdb44b",
         "name": "Choose dips",
         "label": "Dips",
-        "order": 3,
+        "order": 2,
         "width": 3,
         "height": 1,
         "emulateClick": false,
@@ -319,7 +319,7 @@
         "group": "2401841e93bdb44b",
         "name": "Choose seated forward lean",
         "label": "Seated Forward Lean",
-        "order": 4,
+        "order": 3,
         "width": 6,
         "height": 1,
         "emulateClick": false,
@@ -358,7 +358,7 @@
         "group": "2401841e93bdb44b",
         "name": "End exercise session",
         "label": "End session",
-        "order": 5,
+        "order": 4,
         "width": 6,
         "height": 1,
         "emulateClick": false,
@@ -860,7 +860,7 @@
         "page": "",
         "ui": "",
         "name": "Report status",
-        "order": 2,
+        "order": 3,
         "width": 6,
         "height": 0,
         "format": "<template>\n    <p v-if=\"msg?.payload\" role=\"status\" style=\"overflow-wrap: anywhere\">{{ msg.payload }}</p>\n</template>",
@@ -882,16 +882,334 @@
         "page": "",
         "ui": "",
         "name": "Exercise instructions",
-        "order": 1,
+        "order": 5,
         "width": 6,
         "height": 0,
-        "format": "<template>\n    <div>\n        <p>Face your left side toward the camera. For pull-ups and dips, keep your shoulder, elbow and wrist in view.</p>\n        <p>Before selecting <strong>Seated Forward Lean</strong>, sit upright with your left shoulder, hip and knee in view. This sets your starting angle.</p>\n        <p>Press <strong>End session</strong> or choose another exercise to finish the set and save its report.</p>\n    </div>\n</template>",
+        "format": "<template>\n    <p>Sit upright with your left side facing the camera before selecting <strong>Seated Forward Lean</strong>.</p>\n</template>",
         "storeOutMessages": false,
         "passthru": false,
         "resendOnRefresh": true,
         "templateScope": "local",
         "x": 140,
         "y": 260,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "other-functionalities",
+        "type": "ui-group",
+        "name": "Other functionalities",
+        "page": "16b3f252c3c9782f",
+        "width": 12,
+        "height": 1,
+        "order": 5,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "other-start-framing",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Start Auto Framing",
+        "label": "Start Auto Framing",
+        "order": 1,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Start automatic tracking. The robot can turn or move.",
+        "icon": "",
+        "payload": "{\"data\":\"start_follower\"}",
+        "payloadType": "json",
+        "buttonColor": "#1b7654",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1190,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-pause-framing",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Pause Auto Framing",
+        "label": "Pause Auto Framing",
+        "order": 2,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Pause automatic tracking.",
+        "icon": "",
+        "payload": "{\"data\":\"stop_follower\"}",
+        "payloadType": "json",
+        "buttonColor": "#52616b",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1240,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-routine",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Suggest me a routine (AI)",
+        "label": "Suggest me a routine (AI)",
+        "order": 3,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Ask the coach for a routine.",
+        "icon": "",
+        "payload": "{\"data\":\"suggest_routine\"}",
+        "payloadType": "json",
+        "buttonColor": "#654898",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1290,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-details",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Give more details (AI)",
+        "label": "Give more details (AI)",
+        "order": 4,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Ask about the current exercise.",
+        "icon": "",
+        "payload": "{\"data\":\"more_details\"}",
+        "payloadType": "json",
+        "buttonColor": "#654898",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1340,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-coach-command",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Send to Santi’s coach",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/selected_game",
+        "rosType": "std_msgs/msg/String",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 475,
+        "y": 1260,
+        "wires": []
+    },
+    {
+        "id": "other-mic-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Microphone switch updates",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/mic_active",
+        "rosType": "std_msgs/msg/Bool",
+        "x": 150,
+        "y": 1430,
+        "wires": [
+            [
+                "other-read-mic"
+            ]
+        ]
+    },
+    {
+        "id": "other-read-mic",
+        "type": "change",
+        "z": "c3799b409478841a",
+        "name": "Read microphone switch",
+        "rules": [
+            {
+                "t": "set",
+                "p": "payload",
+                "pt": "msg",
+                "to": "payload.data",
+                "tot": "msg"
+            }
+        ],
+        "x": 395,
+        "y": 1430,
+        "wires": [
+            [
+                "other-voice"
+            ]
+        ]
+    },
+    {
+        "id": "other-voice",
+        "type": "ui-switch",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Toggle voice",
+        "label": "Toggle voice",
+        "order": 5,
+        "width": 3,
+        "height": 1,
+        "passthru": false,
+        "decouple": false,
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "x": 610,
+        "y": 1430,
+        "wires": [
+            [
+                "other-wrap-mic"
+            ]
+        ]
+    },
+    {
+        "id": "other-wrap-mic",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Build microphone command",
+        "func": "// The switch sends a boolean. ROS expects it in the data field.\nmsg.payload = { data: msg.payload };\nreturn msg;",
+        "outputs": 1,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 825,
+        "y": 1430,
+        "wires": [
+            [
+                "other-mic-pub"
+            ]
+        ]
+    },
+    {
+        "id": "other-mic-pub",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Set robot microphone",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/mic_active",
+        "rosType": "std_msgs/msg/Bool",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 1060,
+        "y": 1430,
+        "wires": []
+    },
+    {
+        "id": "other-ai-voice",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "AI Voice (not connected)",
+        "order": 6,
+        "width": 3,
+        "height": 1,
+        "format": "<template>\n    <div style=\"display: flex; align-items: center; justify-content: space-between; height: 100%; gap: 8px\">\n        <label for=\"coach-ai-voice\">AI Voice <small>(not connected)</small></label>\n        <v-switch id=\"coach-ai-voice\" style=\"flex: 0 0 auto\" density=\"compact\"\n                  :model-value=\"false\" hide-details disabled />\n    </div>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": false,
+        "templateScope": "local",
+        "x": 175,
+        "y": 1490,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "other-coach-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Replies from Santi’s coach",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/coach_message",
+        "rosType": "std_msgs/msg/String",
+        "x": 160,
+        "y": 1550,
+        "wires": [
+            [
+                "other-response"
+            ]
+        ]
+    },
+    {
+        "id": "other-response",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Coach response",
+        "order": 7,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <div>\n        <strong>Coach response</strong>\n        <p role=\"status\" style=\"min-height: 3em; white-space: pre-wrap; overflow-wrap: anywhere\">{{ msg?.payload?.data || 'Waiting for a coach response.' }}</p>\n    </div>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "x": 405,
+        "y": 1550,
+        "wires": [
+            []
+        ],
+        "className": "coach-reply"
+    },
+    {
+        "id": "exercise-page-layout",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "",
+        "page": "16b3f252c3c9782f",
+        "ui": "",
+        "name": "Exercise page layout",
+        "order": 0,
+        "width": 0,
+        "height": 0,
+        "format": "/* Fill each grid cell with its card so both borders end on the same line. */\n.nrdb-ui-group > .v-card {\n    height: 100%;\n}\n\n.coach-reply {\n    padding: 12px 16px;\n    border: 1px solid var(--group-outline, #d9d9e0);\n    border-radius: 4px;\n}\n\n/* Reserve the right half for the reply. The six controls fill the left half. */\n@media (min-width: 768px) {\n    .nrdb-ui-widget.coach-reply {\n        grid-column: 7 / span 6 !important;\n        grid-row: 1 / span 3 !important;\n    }\n}\n\n/* Allow long button labels to wrap inside two equal-width buttons. */\n@media (max-width: 575px) {\n    .nrdb-ui-button .v-btn {\n        padding-inline: 6px;\n    }\n    .nrdb-ui-button .v-btn__content {\n        white-space: normal;\n        line-height: 1.2;\n    }\n}",
+        "templateScope": "page:style",
+        "x": 165,
+        "y": 1610,
         "wires": [
             []
         ]

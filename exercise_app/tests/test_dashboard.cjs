@@ -44,8 +44,9 @@ test("two independent tabs share one dashboard and ROS bridge", () => {
         return nodes.filter(n => n.type === "ui-button" && n.payloadType === "json")
             .map(n => JSON.parse(n.payload).data).sort();
     }
-    assert.deepEqual(commands(main), ["core_reach", "dip", "no_game", "pull_up"]);
-    for (const button of main.filter(n => n.type === "ui-button" && n.payloadType === "json")) {
+    const exerciseButtons = main.filter(n => n.group === byId.get("choose-forward-lean").group);
+    assert.deepEqual(commands(exerciseButtons), ["core_reach", "dip", "no_game", "pull_up"]);
+    for (const button of exerciseButtons.filter(n => n.type === "ui-button")) {
         assert.deepEqual(button.wires, [["0687a04eb3ee1f5b"]]);
     }
     assert.deepEqual(commands(santi), ["seated_core_lean", "left_elbow_flexion", "more_details", "no_game",
@@ -60,9 +61,60 @@ test("two independent tabs share one dashboard and ROS bridge", () => {
     assert.throws(() => joinFlows(flow, santi), /current flow/);
 });
 
+test("Other functionalities uses Santi's command, microphone and coach topics", () => {
+    const group = byId.get("other-functionalities");
+    assert.equal(group.name, "Other functionalities");
+    assert.equal(byId.get(group.page).path, "/page1");
+    const requests = {
+        "other-start-framing": "start_follower",
+        "other-pause-framing": "stop_follower",
+        "other-routine": "suggest_routine",
+        "other-details": "more_details"
+    };
+    for (const [id, command] of Object.entries(requests)) {
+        const button = byId.get(id);
+        assert.equal(button.group, group.id);
+        assert.deepEqual(JSON.parse(button.payload), { data: command });
+        const [output] = button.wires;
+        assert.equal(output.length, 1);
+        const publisher = byId.get(output[0]);
+        assert.equal(publisher.topic, "/trainerbot/selected_game");
+        assert.equal(publisher.rosType, "std_msgs/msg/String");
+    }
+
+    const mic = byId.get("other-voice");
+    assert.equal(mic.group, group.id);
+    assert.equal(mic.onvalueType, "bool");
+    assert.equal(mic.offvalueType, "bool");
+    assert.equal(mic.passthru, false); // A switch update from ROS must not republish itself.
+    assert.deepEqual(mic.wires, [["other-wrap-mic"]]);
+    for (const active of [true, false]) {
+        assert.deepEqual(code("other-wrap-mic")({ payload: active }).payload, { data: active });
+    }
+    assert.deepEqual(byId.get("other-wrap-mic").wires, [["other-mic-pub"]]);
+    for (const id of ["other-mic-pub", "other-mic-sub"]) {
+        assert.equal(byId.get(id).topic, "/trainerbot/mic_active");
+        assert.equal(byId.get(id).rosType, "std_msgs/msg/Bool");
+    }
+    assert.deepEqual(byId.get("other-mic-sub").wires, [["other-read-mic"]]);
+    assert.equal(byId.get("other-read-mic").rules[0].to, "payload.data");
+    assert.deepEqual(byId.get("other-read-mic").wires, [[mic.id]]);
+
+    const aiVoice = byId.get("other-ai-voice");
+    assert.equal(aiVoice.group, group.id);
+    assert.match(aiVoice.format, /\bdisabled\b/);
+    assert.deepEqual(aiVoice.wires.flat(), []);
+    const reply = byId.get("other-response");
+    assert.equal(reply.group, group.id);
+    assert.equal(byId.get("other-coach-sub").topic, "/trainerbot/coach_message");
+    assert.deepEqual(byId.get("other-coach-sub").wires, [[reply.id]]);
+    assert.match(reply.format, /\{\{[^}]*msg\?\.payload\?\.data/);
+});
+
 test("Page 1 shows live records and saves reports only for finished sets", async () => {
     const rosInputs = main.filter(n => n.type === "ros2-subscribe").map(n => n.topic).sort();
-    assert.deepEqual(rosInputs, ["/trainerbot/exercises/preview", "/trainerbot/exercises/session"]);
+    assert.deepEqual(rosInputs, ["/trainerbot/coach_message", "/trainerbot/exercises/preview",
+        "/trainerbot/exercises/session", "/trainerbot/mic_active"]);
     assert.equal(byId.get("0687a04eb3ee1f5b").topic, "/trainerbot/selected_game");
     assert.equal(byId.get("manual-drive-pub").topic, "/trainerbot/manual_drive");
     const camera = code("elbow-show-frame");
@@ -83,7 +135,7 @@ test("Page 1 shows live records and saves reports only for finished sets", async
 
     const session = code("exercise-decode-session");
     assert.deepEqual(byId.get("exercise-decode-session").wires, [["exercise-score-widget", "exercise-save-session"]]);
-    assert.match(byId.get("exercise-guide-panel").format, /sit upright with your left shoulder, hip and knee/);
+    assert.match(byId.get("exercise-guide-panel").format, /left side facing the camera/);
     const [, leanAngle] = camera(message({ ...sample, exercise_id: "core_reach", angle_degrees: 20 }));
     assert.equal(leanAngle.payload, 20);
     assert.match(byId.get("exercise-score-widget").format, /counting_rule\.lean_degrees/);

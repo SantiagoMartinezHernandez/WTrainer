@@ -7,7 +7,7 @@ Assaf's default dashboard page records **pull-ups, dips and seated forward leans
 In Ubuntu 24.04 (WSL 2 on Windows), open this repository. On the lab laptop it is at `/mnt/c/dev/profab_project`. With Docker installed, build once while you have internet. Rebuild after exporting an edited flow or changing the report writer.
 
 ```bash
-sudo docker build -f exercise_app/interface/Dockerfile -t trainerbot-ui:14 .
+sudo docker build -f exercise_app/interface/Dockerfile -t trainerbot-ui:16 .
 ```
 
 ## Prepare the integrated Pi version once
@@ -42,7 +42,7 @@ Connect the laptop to **ProFab**. Start one copy of the robot stack and one dash
    source ~/turtlebot3_ws/install/setup.bash
    source ~/trainerbot-integration/install/local_setup.bash
    export ROS_DOMAIN_ID=108
-   ros2 launch trainerbot_rehab all_on_bot.launch.py
+   TRAINERBOT_ENABLE_GEMINI=0 TRAINERBOT_ENABLE_ONLINE_TTS=0 ros2 launch trainerbot_rehab all_on_bot.launch.py
    ```
 
 2. **In Ubuntu on the laptop**, open the repository and connect the dashboard to the Pi. Enter the Pi password in this terminal. If SSH times out, check the laptop Wi-Fi and run `hostname -I` on the Pi. The saved ProFab address is `192.168.1.108`. For a different address, use `bash connect_robot.sh <robot-ip>`.
@@ -56,7 +56,7 @@ Connect the laptop to **ProFab**. Start one copy of the robot stack and one dash
    ```bash
    mkdir -p outputs/reports
    sudo docker run --rm --pull=never --network host \
-     --mount "type=bind,source=$PWD/outputs/reports,target=/reports" trainerbot-ui:14
+     --mount "type=bind,source=$PWD/outputs/reports,target=/reports" trainerbot-ui:16
    ```
 
 Open the [TrainerBot dashboard](http://127.0.0.1:1880/dashboard/page1). For a first lab check, leave the robot stationary, choose **Pull-ups**, show a full elbow cycle, and press **End session**. Check the gauge, score, preview and saved report before testing manual drive in clear space.
@@ -70,6 +70,12 @@ The dashboard menu switches between [Assaf's exercise page](http://127.0.0.1:188
 - **Guided exercises on Santi's page.** Choosing left or right elbow flexion, seated shoulder raise, or seated core reach also requests auto-framing, so clear the floor before selecting one. Use **Pause PID** to pause automatic wheel movement during the set. Each exercise has its own joint, thresholds, form cues and target in the [catalog](config/exercise_catalog.json). Reaching the target or pressing **STOP EXERCISE** finishes the guided set.
 - **Manual drive.** A drive button requests a short movement. Release the button or press the drive **Stop** to end the step. A held button times out after half a second. Auto-framing has its own start and pause controls on Santi's page. Pause follow before finishing the demo.
 - **Voice and coach on Santi's page.** The microphone switch controls listening. Local recognition needs the offline speech model and a working mic. Voice exercise commands feed the same session as the buttons. Cloud coaching is opt-in and outside the offline demo.
+
+### Other functionalities on the exercise page
+
+**Start Auto Framing** and **Pause Auto Framing** use Santi’s existing follower. Start can move the base. The coach blocks it during a stationary exercise. **Suggest me a routine (AI)** and **Give more details (AI)** ask the same coach as Santi’s page. With the offline launch above, the replies come from the robot’s built-in responses. **Toggle voice** controls the robot microphone. The separate **AI Voice** switch is reserved for a future independent voice control.
+
+To extend this section in Node-RED, open the **Exercises** tab. The four buttons publish `start_follower`, `stop_follower`, `suggest_routine`, and `more_details` on `/trainerbot/selected_game`. The microphone switch uses `/trainerbot/mic_active`. **Coach response** shows the latest text on `/trainerbot/coach_message`. Santi can send a reply to that topic to display it on both pages.
 
 ## Read a report and finish
 
