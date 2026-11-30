@@ -71,7 +71,7 @@ The dashboard menu switches between [Assaf's exercise page](http://127.0.0.1:188
 - **Manual drive.** A drive button requests a short movement. Release the button or press the drive **Stop** to end the step. A held button times out after half a second. Auto-framing has its own start and pause controls on Santi's page. Pause follow before finishing the demo.
 - **Voice and coach on Santi's page.** The microphone switch controls listening. Local recognition needs the offline speech model and a working mic. Voice exercise commands feed the same session as the buttons. Cloud coaching is opt-in and outside the offline demo.
 
-### Other functionalities on the exercise page
+### Advanced Functionalities on the exercise page
 
 **Start Auto Framing** and **Pause Auto Framing** use Santi’s existing follower. Start can move the base. The coach blocks it during a stationary exercise. **Suggest me a routine (AI)** and **Give more details (AI)** ask the same coach as Santi’s page. With the offline launch above, the replies come from the robot’s built-in responses. **Toggle voice** controls the robot microphone. The separate **AI Voice** switch is reserved for a future independent voice control.
 

@@ -899,7 +899,7 @@
     {
         "id": "other-functionalities",
         "type": "ui-group",
-        "name": "Other functionalities",
+        "name": "Advanced Functionalities",
         "page": "16b3f252c3c9782f",
         "width": 12,
         "height": 1,

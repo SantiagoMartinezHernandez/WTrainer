@@ -61,9 +61,9 @@ test("two independent tabs share one dashboard and ROS bridge", () => {
     assert.throws(() => joinFlows(flow, santi), /current flow/);
 });
 
-test("Other functionalities uses Santi's command, microphone and coach topics", () => {
+test("Advanced Functionalities uses Santi's command, microphone and coach topics", () => {
     const group = byId.get("other-functionalities");
-    assert.equal(group.name, "Other functionalities");
+    assert.equal(group.name, "Advanced Functionalities");
     assert.equal(byId.get(group.page).path, "/page1");
     const requests = {
         "other-start-framing": "start_follower",
