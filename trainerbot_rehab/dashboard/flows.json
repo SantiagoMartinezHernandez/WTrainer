@@ -780,9 +780,21 @@
         "wires": [
             [
                 "santi-elbow-show-frame",
-                "santi-elbow-frame-timeout"
+                "santi-elbow-frame-timeout",
+                "santi-framing-preview-out"
             ]
         ]
+    },
+    {
+        "id": "santi-framing-preview-out",
+        "type": "link out",
+        "z": "santi-c3799b409478841a",
+        "name": "Share framing camera with Page 1",
+        "mode": "link",
+        "links": ["framing-preview-in"],
+        "x": 385,
+        "y": 740,
+        "wires": []
     },
     {
         "id": "santi-elbow-frame-timeout",

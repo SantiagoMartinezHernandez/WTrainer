@@ -31,7 +31,7 @@ def tts_cache_key(text: str, lang: str = "en", tld: str = "co.uk") -> str:
 def collect_phrases(catalog_path: str) -> list[str]:
     phrases = [
         "TrainerBot systems checked and ready. Choose an exercise or ask me to suggest a routine.",
-        "Auto-framing follower activated.",
+        "Auto-framing requested.",
         "Auto-framing follower paused.",
         "Stopped safely. Take a breather whenever you need.",
         "Stopping right away as requested. You are safe.",

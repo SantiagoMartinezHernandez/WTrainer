@@ -51,26 +51,33 @@ class CoachTests(unittest.TestCase):
                    "focus_visible": angle is not None, "focus_angle_deg": angle}
         self.node._on_landmarks(String(data=json.dumps(summary)))
 
-    def test_bar_exercise_routes_voice_and_buttons_to_the_same_stationary_selection(self):
+    def test_bar_exercise_routes_voice_and_buttons_to_same_session_and_follower(self):
         self.node._on_voice_command(String(data="pull_up"))
         selected = json.loads(self.node.active_ex_pub.publish.call_args.args[0].data)
         self.assertEqual(selected["id"], "pull_up")
-        self.assertTrue(selected["stationary"])
+        self.assertEqual(selected["framing_distance_m"], self.node.catalog["left_elbow_flexion"]["framing_distance_m"])
+        self.assertFalse(selected["stationary"])
+        self.assertTrue(self.node.follow_pub.publish.call_args.args[0].data)
         self.assertTrue(selected["session_id"])
         self.node._on_selected_game(String(data="pull_up"))
         self.assertEqual(self.node.active_session_id, selected["session_id"])
 
+        self.node._on_selected_game(String(data="stop_follower"))
+        self.assertFalse(self.node.follow_pub.publish.call_args.args[0].data)
         self.node._on_voice_command(String(data="start"))
         self.node._on_selected_game(String(data="start_follower"))
-        self.assertFalse(any(call.args[0].data for call in self.node.follow_pub.publish.call_args_list))
+        self.assertTrue(self.node.follow_pub.publish.call_args.args[0].data)
         for angle in (155, 85, 155):
             self.frame(angle)
         self.assertEqual(self.node.rep_count, 0)  # Only Assaf's node counts bar exercises.
 
         self.node._on_selected_game(String(data="dip"))
+        dip = json.loads(self.node.active_ex_pub.publish.call_args.args[0].data)
+        self.assertEqual(dip["framing_distance_m"], selected["framing_distance_m"])
         self.assertNotEqual(self.node.active_session_id, selected["session_id"])
         self.node._on_voice_command(String(data="stop"))
         self.assertEqual(self.node.active_ex_pub.publish.call_args.args[0].data, "{}")
+        self.assertFalse(self.node.follow_pub.publish.call_args.args[0].data)
 
     def test_guided_target_and_custom_exercises_use_santis_score(self):
         # Guided exercises have their own score, with no pull-up or dip report.
@@ -110,7 +117,7 @@ class CoachTests(unittest.TestCase):
         self.assertEqual(guided["id"], "seated_core_lean")
         self.assertFalse(guided["stationary"])
 
-    def test_switch_from_stationary_to_guided_ignores_old_frames(self):
+    def test_switch_from_page_one_to_guided_ignores_old_frames(self):
         self.node._on_selected_game(String(data="pull_up"))
         first_id = self.node.active_session_id
         self.node._on_selected_game(String(data="left_elbow_flexion"))

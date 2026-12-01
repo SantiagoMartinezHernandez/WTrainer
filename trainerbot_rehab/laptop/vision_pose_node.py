@@ -25,7 +25,7 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float32, String
 
-from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary
+from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary, framing_observation
 
 
 EXERCISE_APP_MODES = ("pull_up", "dip", "core_reach")
@@ -69,18 +69,18 @@ class VisionPoseNode(Node):
         self.preview_pub = self.create_publisher(String, "/trainerbot/elbow_preview", 10)
         self.landmarks_pub = self.create_publisher(String, "/trainerbot/anonymized_landmarks", 10)
 
-        # Subscriptions (RELIABLE depth=1 matches usb_cam and prevents fragmented JPEG drops)
+        # Read the latest frame from either a reliable or a best-effort camera driver.
         cam_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
-            reliability=ReliabilityPolicy.RELIABLE,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
         )
         self.create_subscription(
             CompressedImage, "/image_raw/compressed", self._image_callback, cam_qos
         )
         retained_state = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, retained_state)
-        self.create_subscription(Bool, "/trainerbot/follow_enable", self._follow_enable_cb, 10)
+        self.create_subscription(Bool, "/trainerbot/follow_active", self._follow_active_cb, retained_state)
         self.create_subscription(Float32, "/trainerbot/person_distance", self._distance_cb, 10)
         self.create_subscription(Float32, "/trainerbot/camera_tilt", self._tilt_cb, 10)
 
@@ -167,7 +167,7 @@ class VisionPoseNode(Node):
         elif self.mp_mode is None:
             self._init_mediapipe()
 
-    def _follow_enable_cb(self, msg: Bool):
+    def _follow_active_cb(self, msg: Bool):
         self.follow_enabled = bool(msg.data)
 
     def _distance_cb(self, msg: Float32):
@@ -184,9 +184,11 @@ class VisionPoseNode(Node):
         if self.active_exercise_id in EXERCISE_APP_MODES:
             return
         np_arr = np.frombuffer(msg.data, np.uint8)
-        frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+        frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR) if np_arr.size else None
         if frame is None:
-            self.landmarks_pub.publish(String(data=json.dumps({"session_id": self.active_session_id, "detected": False})))
+            lost = String(data=json.dumps({"session_id": self.active_session_id, "detected": False}))
+            self.obs_pub.publish(lost)
+            self.landmarks_pub.publish(lost)
             return
         if not self._logged_first_frame:
             self._logged_first_frame = True
@@ -196,40 +198,21 @@ class VisionPoseNode(Node):
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         landmarks = self._detect_landmarks(rgb_frame)
 
-        detected = False
+        observation = framing_observation(landmarks, self.confidence_threshold, self.active_session_id)
+        self.obs_pub.publish(String(data=json.dumps(observation)))
+        detected = observation["detected"]
         summary = {"detected": False}
         status_text = "Searching for person..."
 
-        if landmarks and len(landmarks) >= 25:
-            l_sh, r_sh = landmarks[11], landmarks[12]
-            l_vis = l_sh.visibility if l_sh.visibility is not None else 1.0
-            r_vis = r_sh.visibility if r_sh.visibility is not None else 1.0
-
-            if l_vis >= self.confidence_threshold and r_vis >= self.confidence_threshold:
-                detected = True
-                if not self._logged_first_person:
-                    self._logged_first_person = True
-                    self.get_logger().info("Person detected! Streaming target observations to Pi PID.")
-                mid_x = (l_sh.x + r_sh.x) / 2.0
-                mid_y = (l_sh.y + r_sh.y) / 2.0
-                shoulder_w = abs(r_sh.x - l_sh.x)
-
-                # Publish lightweight target observation for Pi's local PID controller
-                self.obs_pub.publish(String(data=json.dumps({
-                    "detected": True,
-                    "mid_x": round(float(mid_x), 4),
-                    "mid_y": round(float(mid_y), 4),
-                    "shoulder_width": round(float(shoulder_w), 4),
-                })))
-
-                cv2.circle(frame, (int(mid_x * w), int(mid_y * h)), 7, (0, 255, 0), -1)
-
-                # Publish anonymized joint angles (never raw pixels to Gemini)
-                summary = build_anonymized_landmark_summary(
-                    landmarks, self.focus_joints, min_visibility=self.confidence_threshold
-                )
-        if not detected:
-            self.obs_pub.publish(String(data=json.dumps({"detected": False})))
+        if detected:
+            if not self._logged_first_person:
+                self._logged_first_person = True
+                self.get_logger().info("Person detected! Streaming target observations to Pi PID.")
+            center = (int(observation["mid_x"] * w), int(observation["mid_y"] * h))
+            cv2.circle(frame, center, 7, (0, 255, 0), -1)
+            summary = build_anonymized_landmark_summary(
+                landmarks, self.focus_joints, min_visibility=self.confidence_threshold
+            )
 
         summary["session_id"] = self.active_session_id
         summary["exercise"] = self.active_exercise_name
@@ -262,6 +245,7 @@ class VisionPoseNode(Node):
                 payload = {
                     "exercise_id": self.active_exercise_id,
                     "session_id": self.active_session_id,
+                    "follow_active": self.follow_enabled,
                     "focus_angle_deg": focus_angle,
                     "status": status_text,
                     "image": base64.b64encode(buf).decode("ascii"),

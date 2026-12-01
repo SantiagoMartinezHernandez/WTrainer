@@ -74,7 +74,8 @@ def generate_launch_description():
         output="screen",
         parameters=[{
             "port": 9090, "address": "127.0.0.1",
-            "websocket_ping_interval": 1.0, "websocket_ping_timeout": 1.0,
+            # Tornado checks the timeout before sending its first periodic ping.
+            "websocket_ping_interval": 1.0, "websocket_ping_timeout": 4.0,
         }],
     )
 

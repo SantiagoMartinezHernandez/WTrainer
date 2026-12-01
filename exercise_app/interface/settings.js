@@ -1,3 +1,6 @@
+// The lab and home dashboards can each use their own local SSH tunnel.
+process.env.TRAINERBOT_ROS_PORT ||= "9090";
+
 module.exports = {
     uiHost: "127.0.0.1",
     uiPort: 1880,

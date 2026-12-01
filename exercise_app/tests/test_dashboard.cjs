@@ -15,8 +15,9 @@ const save = require("../reports/exercise_report.js");
 const byId = new Map(flow.map(n => [n.id, n]));
 const exercises = [
     { id: "pull_up", name: "Pull-ups", thresholds: { extended_degrees: 150, bent_degrees: 90, both_elbows_required: true } },
-    { id: "dip", name: "Dips", thresholds: { extended_degrees: 150, bent_degrees: 90 } },
-    { id: "core_reach", name: "Seated Forward Lean", thresholds: { lean_degrees: 20, return_degrees: 5 } }
+    { id: "dip", name: "Dips", thresholds: { extended_degrees: 150, bent_degrees: 90, tracked_elbows: "either" } },
+    { id: "core_reach", name: "Seated Forward Lean", thresholds: { upright_hip_degrees: 85, flexed_hip_degrees: 65 } },
+    { id: "core_reach", name: "Seated Forward Lean", thresholds: { lean_degrees: 20, return_degrees: 5 } } // Earlier recording.
 ];
 
 // Run the Function node's actual editor code with a message from the test.
@@ -47,18 +48,74 @@ test("two independent tabs share one dashboard and ROS bridge", () => {
     const exerciseButtons = main.filter(n => n.group === byId.get("choose-forward-lean").group);
     assert.deepEqual(commands(exerciseButtons), ["core_reach", "dip", "no_game", "pull_up"]);
     for (const button of exerciseButtons.filter(n => n.type === "ui-button")) {
-        assert.deepEqual(button.wires, [["0687a04eb3ee1f5b"]]);
+        assert.deepEqual(button.wires, [["0687a04eb3ee1f5b", "elbow-show-frame"]]);
     }
     assert.deepEqual(commands(santi), ["seated_core_lean", "left_elbow_flexion", "more_details", "no_game",
         "right_elbow_flexion", "shoulder_abduction", "start_follower", "stop_follower", "suggest_routine"]
         .sort());
     assert.ok(santi.some(n => n.type === "ui-switch"));
-    for (const name of ["Forward", "Reverse", "Left", "Right"]) {
-        const button = main.find(n => n.name === name);
-        assert.ok(button.enablePointerdown && button.enablePointerup);
-        assert.equal(button.pointerupPayload, "stop");
+    const drivePad = byId.get("chassis-drive-pad");
+    const speeds = drivePad.wires[0][0];
+    assert.ok(byId.get(speeds).wires[0].includes("manual-drive-pub"));
+    for (const [direction, linear, turn] of [
+        ["forward", 0.10, 0], ["reverse", -0.10, 0], ["left", 0, 0.45],
+        ["right", 0, -0.45], ["stop", 0, 0]
+    ]) {
+        const twist = code(speeds)({payload: direction}).payload;
+        assert.equal(twist.linear.x, linear);
+        assert.equal(twist.angular.z, turn);
     }
     assert.throws(() => joinFlows(flow, santi), /current flow/);
+});
+
+test("holding a drive button refreshes motion only while the browser has control", () => {
+    const window = new EventTarget();
+    const document = new EventTarget();
+    const socket = new (require("node:events").EventEmitter)();
+    socket.connected = true;
+    const sent = [];
+    let tick;
+    const source = byId.get("chassis-drive-pad").format;
+    assert.match(source, /@pointercancel="releasePointer"/);
+    assert.match(source, /@lostpointercapture="releasePointer"/);
+    const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace("export default", "");
+    const component = require("node:vm").runInNewContext("(" + script + ")", {
+        window, document, setInterval(fn) { tick = fn; return 1; }, clearInterval() { tick = null; }
+    });
+    const pad = { ...component.data(), $socket: socket, send(msg) { sent.push(msg.payload); } };
+    for (const [name, fn] of Object.entries(component.methods)) pad[name] = fn.bind(pad);
+    component.mounted.call(pad);
+    const pointer = { button: 0, isPrimary: true, pointerId: 4, currentTarget: { setPointerCapture() {} } };
+    pad.pressPointer(pointer, "forward");
+    tick();
+    pad.releasePointer(pointer);
+    assert.deepEqual(sent, ["forward", "forward", "stop"]);
+    assert.equal(tick, null);
+
+    for (const interrupt of [() => window.dispatchEvent(new Event("blur")), () => {
+        document.hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+    }]) {
+        pad.pressPointer(pointer, "left");
+        interrupt();
+        assert.equal(sent.at(-1), "stop");
+        assert.equal(tick, null);
+        document.hidden = false;
+    }
+    const key = { key: " ", preventDefault() {} };
+    pad.pressKey(key, "reverse");
+    pad.releaseKey(key, "reverse");
+    assert.deepEqual(sent.slice(-2), ["reverse", "stop"]);
+    pad.pressPointer(pointer, "right");
+    socket.connected = false;
+    socket.emit("disconnect");
+    assert.equal(tick, null);
+    const count = sent.length;
+    pad.pressPointer(pointer, "right");
+    socket.connected = true;
+    pad.releasePointer(pointer);
+    assert.equal(sent.length, count);
+    component.beforeUnmount.call(pad);
 });
 
 test("Advanced Functionalities uses Santi's command, microphone and coach topics", () => {
@@ -116,13 +173,34 @@ test("Page 1 shows live records and saves reports only for finished sets", async
     assert.deepEqual(rosInputs, ["/trainerbot/coach_message", "/trainerbot/exercises/preview",
         "/trainerbot/exercises/session", "/trainerbot/mic_active"]);
     assert.equal(byId.get("0687a04eb3ee1f5b").topic, "/trainerbot/selected_game");
-    assert.equal(byId.get("manual-drive-pub").topic, "/trainerbot/manual_drive");
-    const camera = code("elbow-show-frame");
-    const sample = { image: "jpeg", status: "Tracking", exercise_id: "dip", angle_degrees: 81 };
+    assert.equal(byId.get("manual-drive-pub").topic, "/trainerbot/base_drive");
+    const screen = new Map();
+    // Each Function node has a private context, and shares the tab's flow context.
+    function widget(id) {
+        const run = new Function("msg", "context", "flow", byId.get(id).func);
+        const context = new Map();
+        return msg => run(msg, context, screen);
+    }
+    const camera = widget("elbow-show-frame");
+    const followerLink = byId.get("santi-framing-preview-out");
+    assert.ok(byId.get("santi-elbow-camera-sub").wires[0].includes(followerLink.id));
+    assert.deepEqual(followerLink.links, ["framing-preview-in"]);
+    assert.deepEqual(byId.get("framing-preview-in").wires, [["elbow-show-frame"]]);
+    const follower = (active, exercise = null) => ({
+        topic: "/trainerbot/elbow_preview",
+        payload: { data: JSON.stringify({ exercise_id: exercise, follow_active: active,
+            image: "framing-jpeg", status: "Tracking" }) }
+    });
+    assert.equal(camera(follower(false)), null);
+    assert.deepEqual(camera(follower(true)), [{ payload: { image: "framing-jpeg", status: "Auto Framing · Tracking" } }, null]);
+    assert.equal(camera(follower(true, "shoulder_abduction")), null);
+    assert.equal(camera(follower(false))[0].reset, true);
+    const sample = { image: "jpeg", status: "Tracking", exercise_id: "dip", angle_degrees: 80.37333535678283 };
     const message = value => ({ payload: { data: JSON.stringify(value) } });
     const [image, angle] = camera(message(sample));
     assert.deepEqual(image.payload, sample);
-    assert.equal(angle.payload, 81);
+    assert.equal(angle.payload, 80);
+    assert.equal(camera(message({ ...sample, angle_degrees: 89.8 }))[1].payload, 90);
     assert.equal(image.reset, undefined);
     assert.equal(camera(message({ exercise_id: "dip", status: "Waiting for the robot camera." }))[0].reset, undefined);
     assert.equal(camera(message({ ...sample, angle_degrees: null }))[1], null);
@@ -133,25 +211,87 @@ test("Page 1 shows live records and saves reports only for finished sets", async
     assert.deepEqual(timeout.wires, [["elbow-camera-view"]]);
     assert.match(JSON.parse(timeout.op2).status, /5 seconds/);
 
-    const session = code("exercise-decode-session");
-    assert.deepEqual(byId.get("exercise-decode-session").wires, [["exercise-score-widget", "exercise-save-session"]]);
-    assert.match(byId.get("exercise-guide-panel").format, /left side facing the camera/);
-    const [, leanAngle] = camera(message({ ...sample, exercise_id: "core_reach", angle_degrees: 20 }));
-    assert.equal(leanAngle.payload, 20);
+    const session = widget("exercise-decode-session");
+    assert.deepEqual(byId.get("exercise-decode-session").wires,
+        [["exercise-score-widget"], ["exercise-save-session"], ["elbow-show-frame"]]);
+    assert.match(byId.get("exercise-guide-panel").format, /sit sideways/i);
+    const [, leanAngle] = camera(message({ ...sample, exercise_id: "core_reach", angle_degrees: 63.7 }));
+    assert.equal(leanAngle.payload, 64);
+    assert.match(byId.get("exercise-score-widget").format, /counting_rule\.upright_hip_degrees/);
+    assert.match(byId.get("exercise-score-widget").format, /counting_rule\.flexed_hip_degrees/);
     assert.match(byId.get("exercise-score-widget").format, /counting_rule\.lean_degrees/);
 
-    const active = { exercise: "dip", exercise_name: "Dips", session_id: "first", status: "active" };
-    const finished = { ...active, status: "finished" };
+    const active = { exercise: "dip", exercise_name: "Dips", session_id: "first", status: "active",
+        rep_count: 0, started_at: "2026-12-01T12:00:00+00:00" };
+    const finished = { ...active, status: "finished", rep_count: 5 };
     const AsyncFunction = (async () => {}).constructor;
-    const saveNode = new AsyncFunction("msg", "global", "node", byId.get("exercise-save-session").func);
-    // An active record has no writer available here. It must return before the file step.
-    assert.equal(await saveNode(session(message(active))), null);
+    const runSave = new AsyncFunction("msg", "context", "flow", "global", "node", byId.get("exercise-save-session").func);
+    const saveContext = new Map();
+    const saveNode = (msg, writer, node) => runSave(msg, saveContext, screen, writer, node);
+    const [score, activeForReport, reset] = session(message(active));
+    assert.equal(camera(follower(true)), null); // A late follower image cannot replace a set.
+    assert.equal(score.payload.rep_count, 0);
+    assert.deepEqual(await saveNode(activeForReport), { payload: "" });
+    assert.equal(camera(reset)[1].class, "exercise-angle-empty");
+    assert.equal(camera(message(sample))[1].class, "exercise-angle-live");
+    const [finalScore, forReport, endReset] = session(message(finished));
+    assert.equal(finalScore.payload.rep_count, 5);
+    const [clearedCamera, clearedGauge] = camera(endReset);
+    assert.equal(clearedCamera.reset, true); // Cancel the active-camera timeout.
+    assert.equal(clearedCamera.payload.image, undefined);
+    assert.equal(clearedGauge.class, "exercise-angle-empty");
+    assert.equal(session(message(active)), null);   // Replayed zero after the final five.
+    const [replayedScore, replayedReport] = session(message(finished));
+    assert.equal(replayedScore, null);
+    assert.equal(replayedReport.payload.session_id, finished.session_id);
+    assert.equal(camera(message(sample)), null);    // Late camera image after finishing.
+
     const reportWriter = { get: () => async set => set.session_id + ".pdf" };
-    const saved = await saveNode(session(message(finished)), reportWriter);
-    assert.match(saved.payload, /Report saved for Dips in outputs\/reports\/first\.pdf/);
     const failingWriter = { get: () => async () => { throw new Error("Disk full"); } };
-    const failed = await saveNode(session(message(finished)), failingWriter, { error() {} });
-    assert.match(failed.payload, /Could not save Dips \(first\).*Disk full/);
+    const failed = await saveNode(forReport, failingWriter, { error() {} });
+    assert.equal(failed.payload, "Could not save the PDF.");
+    const saved = await saveNode(replayedReport, reportWriter);
+    assert.equal(saved.payload, "PDF saved in outputs/reports.");
+    assert.equal(await saveNode(replayedReport, reportWriter), null);
+
+    const older = { ...finished, started_at: "2026-12-01T11:00:00+00:00", session_id: "before-reconnect" };
+    const [oldScore, oldReport] = session(message(older));
+    assert.equal(oldScore, null);
+    assert.ok(oldReport);
+    const saving = saveNode(oldReport, reportWriter);
+    const second = { ...active, session_id: "second", started_at: "2026-12-01T12:05:00+00:00" };
+    session(message(second));
+    assert.equal(await saving, null);   // An older set saved during the current session.
+    assert.equal(session(message(active))[0], null);
+    assert.equal(camera(message({ ...sample, session_id: "first" })), null);
+    assert.equal(camera(message({ ...sample, session_id: "second" }))[1].payload, 80);
+
+    // The Pi may start a set before its clock has synchronized on the lab network.
+    const ordered = { ...active, node_run_id: "run-A", session_id: "after-reboot", set_number: 5,
+        started_at: "2026-11-28T09:00:00Z" };
+    const [orderedScore, orderedReport, firstFrame] = session(message(ordered));
+    assert.equal(orderedScore.payload.session_id, ordered.session_id);
+    assert.equal(orderedReport.payload.node_run_id, undefined);
+    assert.equal(orderedReport.payload.set_number, undefined);
+    assert.match(camera(firstFrame)[0].payload.status, /Waiting/);
+    const next = { ...ordered, session_id: "after-clock-reset", set_number: 6, started_at: "2026-11-27T09:00:00Z" };
+    assert.equal(session(message(next))[0].payload.session_id, next.session_id);
+    assert.equal(camera(message({ ...sample, session_id: next.session_id }))[0].payload.image, "jpeg");
+    const stale = { ...ordered, session_id: "unseen-set-4", set_number: 4 };
+    assert.equal(session(message(stale))[0], null);
+    assert.ok(session(message({ ...stale, status: "finished" }))[1]);  // An old PDF can still be saved.
+    const reboot = { ...next, session_id: "first-after-restart", node_run_id: "run-B", set_number: 1 };
+    session(message(reboot));
+    assert.equal(camera(message({ ...sample, session_id: reboot.session_id }))[1].payload, 80);
+    assert.equal(session(message({ ...ordered, session_id: "old-run", set_number: 7 }))[0], null);
+
+    // A click after finishing immediately gives feedback even before the Pi responds.
+    const [, , endFrame] = session(message({ ...reboot, status: "finished" }));
+    camera(endFrame);
+    assert.match(camera({ payload: { data: "dip" } })[0].payload.status, /Waiting for the robot camera/);
+    assert.equal(camera(follower(true)), null); // Keep waiting for the exercise's own camera.
+    assert.equal(camera(message({ status: "Choose an exercise to see your set." })), null);
+    assert.equal(camera({ payload: { data: "no_game" } })[0].reset, true);
 });
 
 test("a finished set saves one JSON and one PDF, including after a repeated finish", async t => {

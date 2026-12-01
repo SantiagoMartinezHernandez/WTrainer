@@ -23,9 +23,9 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Bool, String
 
-# The coach selects these modes and keeps the wheels stationary.
-# The exercise node handles their camera, counting and reports.
-STATIONARY_EXERCISES = {"pull_up": "Pull-ups", "dip": "Dips", "core_reach": "Seated Forward Lean"}
+# The exercise app scores and reports these three modes. Only the side-view
+# forward lean uses a fixed side-on camera to measure the angle at the hip.
+PAGE_ONE_EXERCISES = {"pull_up": "Pull-ups", "dip": "Dips", "core_reach": "Seated Forward Lean"}
 
 
 def _load_catalog() -> dict[str, dict]:
@@ -54,16 +54,17 @@ class RehabCoachNode(Node):
         super().__init__("rehab_coach_node")
 
         self.catalog = _load_catalog()
-        for exercise_id, name in STATIONARY_EXERCISES.items():
+        for exercise_id, name in PAGE_ONE_EXERCISES.items():
             self.catalog[exercise_id] = {
                 "id": exercise_id, "name": name, "focus_joints": [11, 13, 15],
-                "goal": f"Record a rep when both elbows straighten, bend and straighten again during {name.lower()}.",
-                "cues": {"start": f"{name} started. Keep both shoulders, elbows and wrists in view."},
+                "framing_distance_m": 1.40,  # Same camera distance as the guided elbow exercises.
+                "goal": f"Record a rep when one visible elbow straightens, bends and straightens again during {name.lower()}.",
+                "cues": {"start": f"{name} started. Keep one arm in view from shoulder to wrist."},
             }
         self.catalog["core_reach"].update(
             focus_joints=[11, 23, 25],
-            goal="Track a seated forward lean and return.",
-            cues={"start": "Seated Forward Lean started. Keep your left side in view and begin in your usual seated position."},
+            goal="Measure the angle at the hip during a seated forward lean and return.",
+            cues={"start": "Seated Forward Lean started. Sit sideways with your shoulder, hip and knee in view."},
         )
         self.alias_map = {
             ex["legacy_alias"]: ex_id
@@ -141,7 +142,7 @@ class RehabCoachNode(Node):
     # -----------------------------------------------------------------
     @property
     def stationary_exercise(self):
-        return (self.active_exercise or {}).get("id") in STATIONARY_EXERCISES
+        return (self.active_exercise or {}).get("id") == "core_reach"
 
     def _on_selected_game(self, msg: String):
         cmd = msg.data.strip()
@@ -157,7 +158,7 @@ class RehabCoachNode(Node):
                 self._speak_and_display("End the stationary exercise before starting the follower.")
                 return
             self.follow_pub.publish(Bool(data=True))
-            self._speak_and_display("Auto-framing follower activated.", use_local_tts=True)
+            self._speak_and_display("Auto-framing requested.", use_local_tts=True)
             return
         if cmd == "stop_follower":
             self.follow_pub.publish(Bool(data=False))
@@ -234,12 +235,12 @@ class RehabCoachNode(Node):
             "framing_tilt_offset_deg": exercise.get("framing_tilt_offset_deg", 0.0),
         })))
         self.follow_pub.publish(Bool(data=not stationary))
-        if stationary:
+        if exercise_id in PAGE_ONE_EXERCISES:
             self.rep_status_pub.publish(String(data="No guided exercise in progress"))
         else:
             target_reps = exercise.get("target_reps", 5)
             self.rep_status_pub.publish(String(data=f"0 / {target_reps} reps"))
-        self.warning_pub.publish(String(data="Ready" if stationary else "Form check: Ready"))
+        self.warning_pub.publish(String(data="Ready" if exercise_id in PAGE_ONE_EXERCISES else "Form check: Ready"))
 
         start_cue = exercise.get("cues", {}).get(
             "start", f"Starting {exercise.get('name', 'exercise')}. Move slowly and comfortably."
@@ -333,7 +334,7 @@ class RehabCoachNode(Node):
 
         if self.active_exercise is None or summary.get("session_id") != self.active_session_id:
             return  # Frames from the previous selection may still be in flight.
-        if self.stationary_exercise:
+        if self.active_exercise.get("id") in PAGE_ONE_EXERCISES:
             return  # The exercise node processes the camera for this mode.
         if not summary.get("detected") or not summary.get("focus_visible"):
             self.rep_phase = "REST"
@@ -440,7 +441,7 @@ class RehabCoachNode(Node):
         ex_context = "None selected"
         if self.active_exercise:
             ex_context = f"{self.active_exercise['name']} - {self.active_exercise.get('goal', '')}. "
-            if not self.stationary_exercise:
+            if self.active_exercise.get("id") not in PAGE_ONE_EXERCISES:
                 ex_context += f"Target angle: {self.active_exercise.get('target_angle_min')}-{self.active_exercise.get('target_angle_max')} deg."
         prompt = (
             f"The user asked for more details. Current exercise: {ex_context}. "

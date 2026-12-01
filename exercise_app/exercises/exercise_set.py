@@ -12,8 +12,8 @@ EXERCISE_NAMES = {
 }
 EXTENDED_DEGREES = 150
 BENT_DEGREES = 90
-FORWARD_LEAN_DEGREES = 20  # Demo target, measured from the seated starting pose.
-RETURN_TOLERANCE_DEGREES = 5
+UPRIGHT_HIP_DEGREES = 85
+FLEXED_HIP_DEGREES = 65
 
 
 class ExerciseSet:
@@ -28,50 +28,52 @@ class ExerciseSet:
         self.started_at = datetime.now(timezone.utc).isoformat()
         self.stopwatch_start = monotonic()
         self.reps = []  # One timing record per completed rep. The list length is the score.
-        self.waiting_for = "start_posture"
-        self.rep_start_seconds = None
+        # Each visible side must do its own full cycle: left or right elbow, or left or right hip.
+        # A joint gets an entry at rest, then a start time when it moves away.
+        self.rep_start_times = {}
+        self.reached_target = set()
 
-    def count_rep_if_complete(self, angle_degrees, right_elbow_degrees=None):
+    def count_rep_if_complete(self, left_angle, right_angle=None):
         """Check one frame and tell the game when to publish a new score.
 
         A rep starts at rest, reaches the target and returns to rest.
-        For dips both elbows go through those postures together. For a forward lean,
-        the readings are measured from the seated start, for example 0°, 22°, 3°.
+        The joint angle closes and opens again: for example a seated hip goes
+        from 90° upright to 60° on the reach and back to 90°.
         """
-        forward_lean = self.exercise_id == "core_reach"
-        if angle_degrees is None or (not forward_lean and right_elbow_degrees is None):
-            # A tracking gap breaks the current movement. Completed reps stay in the list.
-            self.waiting_for = "start_posture"
-            self.rep_start_seconds = None
-            return False
-
-        if forward_lean:
-            at_start = abs(angle_degrees) <= RETURN_TOLERANCE_DEGREES
-            at_target = angle_degrees >= FORWARD_LEAN_DEGREES
+        if self.exercise_id == "core_reach":
+            rest_angle, target_angle = UPRIGHT_HIP_DEGREES, FLEXED_HIP_DEGREES
         else:
-            at_start = angle_degrees >= EXTENDED_DEGREES and right_elbow_degrees >= EXTENDED_DEGREES
-            at_target = angle_degrees <= BENT_DEGREES and right_elbow_degrees <= BENT_DEGREES
-
+            rest_angle, target_angle = EXTENDED_DEGREES, BENT_DEGREES
+        angles = {"left": left_angle, "right": right_angle}
         elapsed_seconds = round(monotonic() - self.stopwatch_start, 3)
-        if at_start:
-            # A return counts only after reaching the target.
-            rep_completed = self.waiting_for == "return_to_start"
-            if rep_completed:
-                self._save_rep_timing(elapsed_seconds)
-            # Coming back to the start also gets the next rep ready.
-            self.waiting_for = "target"
-            self.rep_start_seconds = None
-            return rep_completed
+        completed_start = None
+        for joint, angle in angles.items():
+            if angle is None:
+                self.rep_start_times.pop(joint, None)
+                self.reached_target.discard(joint)
+                continue  # The other side can still complete the rep.
 
-        if self.waiting_for == "target":
-            # Start the rep clock on the first frame away from the start position.
-            if self.rep_start_seconds is None:
-                self.rep_start_seconds = elapsed_seconds
-            if at_target:
-                self.waiting_for = "return_to_start"
-        return False
+            if angle >= rest_angle:
+                if joint in self.reached_target and completed_start is None:
+                    completed_start = self.rep_start_times[joint]
+                self.rep_start_times[joint] = None  # Ready to move away from rest.
+                self.reached_target.discard(joint)
+            elif joint in self.rep_start_times:
+                if self.rep_start_times[joint] is None:
+                    self.rep_start_times[joint] = elapsed_seconds
+                if angle <= target_angle:
+                    self.reached_target.add(joint)
 
-    def _save_rep_timing(self, finish_seconds):
+        if completed_start is None:
+            return False
+        self._save_rep_timing(completed_start, elapsed_seconds)
+        # Count one movement once, even when one side finishes a frame later.
+        # Only joints already back at rest can start the next rep immediately.
+        self.rep_start_times = {joint: None for joint, start in self.rep_start_times.items() if start is None}
+        self.reached_target.clear()
+        return True
+
+    def _save_rep_timing(self, start_seconds, finish_seconds):
         """Record this rep's duration and the gap from the previous rep."""
         # On the first rep these two fields stay empty in the report.
         seconds_between_finishes = None
@@ -81,12 +83,12 @@ class ExerciseSet:
         if self.reps:
             previous_finish_seconds = self.reps[-1]["elapsed_seconds"]
             seconds_between_finishes = round(finish_seconds - previous_finish_seconds, 3)
-            pause_before_rep = round(self.rep_start_seconds - previous_finish_seconds, 3)
+            pause_before_rep = round(start_seconds - previous_finish_seconds, 3)
 
         self.reps.append({
             "number": len(self.reps) + 1,
             "elapsed_seconds": finish_seconds,
-            "duration_seconds": round(finish_seconds - self.rep_start_seconds, 3),
+            "duration_seconds": round(finish_seconds - start_seconds, 3),
             "interval_seconds": seconds_between_finishes,
             "pause_seconds": pause_before_rep,
         })
@@ -99,14 +101,14 @@ class ExerciseSet:
         """
         if self.exercise_id == "core_reach":
             counting_rule = {
-                "lean_degrees": FORWARD_LEAN_DEGREES,
-                "return_degrees": RETURN_TOLERANCE_DEGREES,
+                "upright_hip_degrees": UPRIGHT_HIP_DEGREES,
+                "flexed_hip_degrees": FLEXED_HIP_DEGREES,
             }
         else:
             counting_rule = {
                 "extended_degrees": EXTENDED_DEGREES,
                 "bent_degrees": BENT_DEGREES,
-                "both_elbows_required": True,
+                "tracked_elbows": "either",
             }
         return {
             "session_id": self.session_id,

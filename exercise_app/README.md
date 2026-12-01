@@ -3,12 +3,14 @@
 Open [exercise_node.py](exercises/exercise_node.py) and find `process_and_publish_camera_frame`. This is the same place to start as in commit `2d0a99e`. For pull-ups and dips, each frame goes through these steps:
 
 ```python
-left, right = measure_elbow_angles_and_draw_arms(camera_frame, self.pose_detector)
+person = detect_person(camera_frame, self.pose_detector, self.last_frame_ms)
+self.publish_framing(person)
+left, right = measure_elbow_angles_and_draw_arms(camera_frame, person)
 if self.current_set.count_rep_if_complete(left, right):
     self.publish_score()
 ```
 
-The first line measures and draws both arms in the same picture. The next two lines use both angles to update the set. Farther down, `publish_preview` sends the annotated picture and both readings as status text. The gauge shows the left elbow.
+MediaPipe uses each frame’s timestamp to track the person between pictures. Santi’s controller uses the two shoulders to frame the person. The exercise checks each visible shoulder, elbow and wrist to count reps. One visible arm is enough to score. The Pi sends up to ten annotated JPEGs per second to the dashboard. The gauge shows the left elbow when available and otherwise the right, rounded to whole degrees on the laptop.
 
 ## Your original three files
 
@@ -22,24 +24,25 @@ One detail changed when the robot became shared. Previously `camera_capture.read
 
 ## What recording adds
 
-**One object per set.** [ExerciseSet](exercises/exercise_set.py) remembers the movement so far. Both elbows must reach each posture together. For example, if the left elbow bends to 85° while the right is at 105°, the set keeps waiting. Once both reach 90° or less, returning both to at least 150° records a rep. Holding the bend adds no reps. Losing either arm resets the unfinished rep.
+**One object per set.** [ExerciseSet](exercises/exercise_set.py) remembers each visible elbow’s progress. An elbow must straighten to at least 150°, bend to 90° or less and straighten again. Whichever side finishes first earns one rep for the set. Losing sight of that side breaks its unfinished movement. The other side can still complete its own cycle. When both arms move together, the counter records one rep.
 
 **Two states for the dashboard.** On start and after each completed rep, `publish_score()` sends an `active` record to [Page 1 in Node-RED](interface/flows.json) to update the score. When the user presses **End session** or picks a different exercise, `finish_set()` sends one `finished` record with all the reps. Page 1 shows the final score, and [exercise_report.js](reports/exercise_report.js) saves the JSON and PDF on the laptop. Picking another exercise then starts a fresh set at zero. A repeated selection for the already active set keeps its score.
 
 | ROS topic | Why your part uses it |
 | --- | --- |
-| `/trainerbot/selected_game` → `/trainerbot/active_exercise` | The button requests a choice. The robot confirms it so both pages agree and the wheels stay stationary during Page 1 sets. |
+| `/trainerbot/selected_game` → `/trainerbot/active_exercise` | The button requests a choice. The coach tells both pages and the controller which exercise is active. Pull-ups and dips also start the follower. Seated Forward Lean keeps its camera fixed. |
 | `/image_raw/compressed` | Input camera pictures. Your code works out the angle. |
+| `/trainerbot/target_observation` | During pull-ups and dips, the exercise sends the shoulder midpoint and width to Santi’s controller. It also tells the controller when it loses the shoulders. |
 | `/trainerbot/exercises/preview` | Output picture and angle for the gauge. |
 | `/trainerbot/exercises/session` | Output score and timings for the display and report. |
 
-You can work on these files without importing any of Santi’s Python modules. Manual drive has its own path. The [project README](../README.md) covers running the demo.
+The shared [framing calculation](../trainerbot_rehab/common/joint_angles.py) builds the same observation for both exercise systems. Santi’s controller decides how to move the wheels and tilt the camera. The [project README](../README.md) covers running the demo.
 
 ## Seated Forward Lean
 
-[forward_lean_angle.py](exercises/forward_lean_angle.py) uses the visible left shoulder, hip and knee. It measures the shoulder-to-hip line from vertical. The knee tells it which direction counts as forward. The overlay shows the same torso line the measurement uses.
+[forward_lean_angle.py](exercises/forward_lean_angle.py) uses the shoulder, hip and knee on the same side of the body. Either side can face the camera. The angle is at the hip, between the torso and the thigh. Sitting upright with the thigh horizontal gives about 90°. Leaning toward the knee closes the angle.
 
-Sit in the starting posture before pressing **Seated Forward Lean**. The elbow game saves the first clear torso angle and subtracts it from later readings. The same `ExerciseSet` method counts **start → forward target → return**. With the demo settings, **0° → 22° → 3°** earns one rep. Losing tracking resets the unfinished rep. The set keeps its original zero, and a new set takes a new reading. The score and timings take the same path to Node-RED and the report writer.
+Select **Seated Forward Lean**. The gauge shows the measured hip angle as soon as all three joints are visible. The same `ExerciseSet` method used for arms counts **upright → lean → upright**. The demo thresholds are 85° or more, 65° or less, then 85° or more. For example, **90° → 60° → 90°** earns one rep. The score and timings take the same path to Node-RED and the report writer.
 
 ## Try the recording part with the camera off
 
@@ -49,7 +52,7 @@ Run this in Python from the repository root:
 from exercise_app.exercises.exercise_set import ExerciseSet
 
 my_set = ExerciseSet("dip")
-for left, right in [(160, 155), (85, 105), (85, 90), (155, 150)]:
-    print(my_set.count_rep_if_complete(left, right))  # False, False, False, True
+for right in [160, 85, 155]:
+    print(my_set.count_rep_if_complete(None, right))  # False, False, True
 print(my_set.to_record(finished=True)["rep_count"])  # 1
 ```

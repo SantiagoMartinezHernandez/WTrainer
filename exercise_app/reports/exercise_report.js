@@ -57,7 +57,10 @@ async function createReportPdf(setRecord) {
     const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
     const exerciseName = exerciseNames[setRecord.exercise];
     const forwardLean = setRecord.exercise === "core_reach";
-    const trackedElbows = setRecord.counting_rule?.both_elbows_required ? "both elbows" : "left elbow";
+    const rule = setRecord.counting_rule;
+    // Use the rule saved with this set. Older records used both elbows or the left elbow.
+    let trackedElbows = rule?.both_elbows_required ? "both elbows" : "left elbow";
+    if (rule?.tracked_elbows === "either") trackedElbows = "either elbow";
     pdf.setTitle(exerciseName + " | TrainerBot exercise report");
     pdf.setAuthor("TrainerBot");
     const textColor = rgb(0.07, 0.18, 0.23);
@@ -124,9 +127,14 @@ async function createReportPdf(setRecord) {
         // Quote the thresholds that were in effect when this set was recorded.
         const thresholds = setRecord.counting_rule;
         if (forwardLean) {
-            const ruleText = thresholds
-                ? `Lean forward at least ${thresholds.lean_degrees}° from your start and return to within ${thresholds.return_degrees}°.`
-                : "One rep is a forward lean followed by a return to the starting posture.";
+            let ruleText = "One rep is a forward lean followed by a return to the starting posture.";
+            if (thresholds?.upright_hip_degrees != null) {
+                const upright = thresholds.upright_hip_degrees;
+                ruleText = `Start with a hip angle of ${upright}° or more, lean to ${thresholds.flexed_hip_degrees}° or less, then return to ${upright}° or more.`;
+            } else if (thresholds?.lean_degrees != null) {
+                // Earlier versions scored the change from the first seated frame.
+                ruleText = `Lean forward at least ${thresholds.lean_degrees}° from your start and return to within ${thresholds.return_degrees}°.`;
+            }
             drawText(ruleText, 42, notesTop + 18, 10.5);
         } else {
             const ruleText = thresholds

@@ -4,7 +4,7 @@
         "type": "tab",
         "label": "Exercises",
         "disabled": false,
-        "info": "Follow one pull-up on Page 1. Double-click a Function node to read its JavaScript.\n\n1. **Request a set.** Choose pull-ups sends `pull_up` on `/trainerbot/selected_game`. The score widget shows the set once the Pi confirms it.\n2. **Show a frame.** Camera updates from ROS receives `/trainerbot/exercises/preview`. Read picture and angle sends the picture and status to the camera panel and the angle from that same picture to the gauge.\n3. **Record the score.** Exercise session from ROS receives `/trainerbot/exercises/session` at the start, after each rep, and at the end. Read session data passes each record to the score widget. Save session and report writes the JSON and PDF on the laptop when the set finishes.\n\nThe manual drive buttons have a separate path to `/trainerbot/manual_drive`. A release requests zero speed.",
+        "info": "Follow one pull-up on Page 1. Double-click a Function node to read its JavaScript.\n\n1. **Request a set.** Choose pull-ups sends `pull_up` on `/trainerbot/selected_game`. The score widget shows the set once the Pi confirms it.\n2. **Show a frame.** Camera updates from ROS receives `/trainerbot/exercises/preview`. Read picture and angle sends the picture and status to the camera panel and the angle from that same picture to the gauge.\n3. **Record the score.** Exercise session from ROS receives `/trainerbot/exercises/session` at the start, after each rep, and at the end. Read session data passes each record to the score widget. Save session and report writes the JSON and PDF on the laptop when the set finishes.\n\nThe drive pad sends chassis speeds on `/trainerbot/base_drive` while held. Releasing it sends zero speed.",
         "env": []
     },
     {
@@ -103,7 +103,7 @@
         "type": "ros2-connection",
         "name": "Robot ROS bridge",
         "host": "127.0.0.1",
-        "port": 9090,
+        "port": "${TRAINERBOT_ROS_PORT}",
         "tls": false,
         "verifyTls": true,
         "path": "",
@@ -143,40 +143,29 @@
         "tab": ""
     },
     {
-        "id": "e76cdf714a1b64e3",
-        "type": "ui-spacer",
+        "id": "chassis-drive-pad",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
         "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
+        "page": "",
+        "ui": "",
+        "name": "Hold to drive",
         "order": 1,
-        "width": "2",
-        "height": 1,
+        "width": 6,
+        "height": 0,
+        "templateScope": "local",
         "className": "",
-        "z": "c3799b409478841a"
-    },
-    {
-        "id": "acc71be31c62ca91",
-        "type": "ui-spacer",
-        "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
-        "order": 7,
-        "width": "2",
-        "height": 1,
-        "className": "",
-        "z": "c3799b409478841a"
-    },
-    {
-        "id": "0abd5880a4a305b1",
-        "type": "ui-spacer",
-        "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
-        "order": 3,
-        "width": "2",
-        "height": 1,
-        "className": "",
-        "z": "c3799b409478841a"
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": false,
+        "x": 125,
+        "y": 820,
+        "wires": [
+            [
+                "b911b98705640207"
+            ]
+        ],
+        "format": "<template>\n    <div>\n        <div class=\"drive-pad\">\n            <v-btn v-for=\"direction in directions\" :key=\"direction\"\n                   :style=\"{ gridArea: direction }\" color=\"primary\" variant=\"flat\"\n                   :aria-label=\"direction\" @contextmenu.prevent\n                   @pointerdown.prevent=\"pressPointer($event, direction)\"\n                   @pointerup=\"releasePointer\" @pointercancel=\"releasePointer\"\n                   @lostpointercapture=\"releasePointer\"\n                   @keydown=\"pressKey($event, direction)\" @keyup=\"releaseKey($event, direction)\"\n                   @blur=\"leaveButton(direction)\">{{ direction }}</v-btn>\n            <v-btn style=\"grid-area: stop\" color=\"primary\" variant=\"flat\"\n                   @pointerdown=\"stop\" @click=\"stop\">Stop</v-btn>\n        </div>\n        <p class=\"drive-hint\">Hold to move. Release to stop.</p>\n    </div>\n</template>\n\n<script>\nexport default {\n    data() {\n        return {\n            directions: ['forward', 'left', 'right', 'reverse'],\n            heldBy: null,\n            timer: null\n        }\n    },\n    mounted() {\n        window.addEventListener('blur', this.release)\n        document.addEventListener('visibilitychange', this.pageVisibility)\n        this.$socket.on('disconnect', this.release)\n    },\n    beforeUnmount() {\n        this.release()\n        window.removeEventListener('blur', this.release)\n        document.removeEventListener('visibilitychange', this.pageVisibility)\n        this.$socket.off('disconnect', this.release)\n    },\n    methods: {\n        hold(direction, owner) {\n            if (this.heldBy !== null || !this.$socket.connected || document.hidden) return\n            this.heldBy = owner\n            this.send({ payload: direction })\n            // The Pi stops when these refreshes cease, even if a release is lost.\n            this.timer = setInterval(() => {\n                if (this.$socket.connected && !document.hidden) this.send({ payload: direction })\n                else this.release()\n            }, 150)\n        },\n        release() {\n            if (this.heldBy !== null) this.stop()\n        },\n        stop() {\n            clearInterval(this.timer)\n            this.timer = null\n            this.heldBy = null\n            if (this.$socket.connected) this.send({ payload: 'stop' })\n        },\n        pressPointer(event, direction) {\n            if (!event.isPrimary || event.button !== 0 || this.heldBy !== null) return\n            event.currentTarget.setPointerCapture(event.pointerId)\n            this.hold(direction, event.pointerId)\n        },\n        releasePointer(event) {\n            if (this.heldBy === event.pointerId) this.release()\n        },\n        pressKey(event, direction) {\n            if (event.key !== ' ' && event.key !== 'Enter') return\n            event.preventDefault()\n            if (!event.repeat) this.hold(direction, direction)\n        },\n        releaseKey(event, direction) {\n            if (event.key === ' ' || event.key === 'Enter') this.leaveButton(direction)\n        },\n        leaveButton(direction) {\n            if (this.heldBy === direction) this.release()\n        },\n        pageVisibility() {\n            if (document.hidden) this.release()\n        }\n    }\n}\n</script>\n\n<style>\n.drive-pad {\n    display: grid;\n    grid-template-columns: repeat(3, minmax(0, 1fr));\n    grid-template-areas: \". forward .\" \"left stop right\" \". reverse .\";\n    gap: 12px;\n}\n.drive-pad .v-btn {\n    min-width: 0;\n    height: 48px;\n    text-transform: capitalize;\n    touch-action: none;\n    user-select: none;\n}\n.drive-hint { margin-top: 8px; }\n</style>"
     },
     {
         "id": "robot-camera-group",
@@ -227,7 +216,7 @@
         "sizeKeyThickness": 8,
         "styleRounded": true,
         "styleGlow": false,
-        "className": "",
+        "className": "exercise-angle-empty",
         "x": 660,
         "y": 620,
         "wires": [
@@ -245,7 +234,7 @@
         "width": 3,
         "height": 1,
         "emulateClick": false,
-        "tooltip": "Keep both shoulders, elbows and wrists in view for pull-ups.",
+        "tooltip": "Show either arm from shoulder to wrist for the full rep.",
         "color": "",
         "bgcolor": "",
         "className": "",
@@ -269,7 +258,8 @@
         "y": 320,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
             ]
         ]
     },
@@ -284,7 +274,7 @@
         "width": 3,
         "height": 1,
         "emulateClick": false,
-        "tooltip": "Keep both shoulders, elbows and wrists in view for parallel-bar dips.",
+        "tooltip": "Show either arm from shoulder to wrist for the full rep.",
         "color": "",
         "bgcolor": "",
         "className": "",
@@ -308,7 +298,8 @@
         "y": 380,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
             ]
         ]
     },
@@ -323,7 +314,7 @@
         "width": 6,
         "height": 1,
         "emulateClick": false,
-        "tooltip": "Start from your usual seated posture with your left shoulder, hip and knee in view.",
+        "tooltip": "Sit sideways so the camera can see your shoulder, hip and knee.",
         "color": "",
         "bgcolor": "",
         "className": "",
@@ -347,7 +338,8 @@
         "y": 440,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
             ]
         ]
     },
@@ -386,7 +378,8 @@
         "y": 500,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
             ]
         ]
     },
@@ -437,6 +430,16 @@
         ]
     },
     {
+        "id": "framing-preview-in",
+        "type": "link in",
+        "z": "c3799b409478841a",
+        "name": "Santi's framing camera",
+        "links": ["santi-framing-preview-out"],
+        "x": 205,
+        "y": 640,
+        "wires": [["elbow-show-frame"]]
+    },
+    {
         "id": "elbow-frame-timeout",
         "type": "trigger",
         "z": "c3799b409478841a",
@@ -464,7 +467,7 @@
         "type": "function",
         "z": "c3799b409478841a",
         "name": "Read picture and angle",
-        "func": "// A ROS String stores the Pi's JSON text in msg.payload.data.\nconst frame = JSON.parse(msg.payload.data);\nconst picture = { payload: frame };\n// Each active preview restarts the five-second timer. An idle preview cancels it.\nif (!frame.exercise_id) picture.reset = true;\nconst gauge = Number.isFinite(frame.angle_degrees) ? { payload: frame.angle_degrees } : null;\n// Node-RED sends the first item to output 1 and the second to output 2.\n// A null gauge message leaves the last valid angle on screen when tracking is lost.\nreturn [picture, gauge];",
+        "func": "// Show that we requested the camera while we wait for the Pi to confirm the set.\nconst choice = msg.payload.data;\nif ([\"pull_up\", \"dip\", \"core_reach\", \"no_game\"].includes(choice)) {\n    context.set(\"showingFollower\", false);\n    context.set(\"waitingForSet\", choice !== \"no_game\");\n    if (choice === \"no_game\") {\n        return [{ payload: { status: \"Choose an exercise to see your set.\" }, reset: true }, null];\n    }\n    return [{ payload: { status: \"Waiting for the robot camera.\" } }, null];\n}\n\n// A camera update is JSON inside a ROS String. Set changes supply a plain frame.\nconst frame = msg.resetAngle ? msg.payload : JSON.parse(msg.payload.data);\nconst current = flow.get(\"exerciseOnScreen\");\n// Santi's preview already has the framing grid and shoulder marker.\nif (msg.topic === \"/trainerbot/elbow_preview\") {\n    if (frame.exercise_id || context.get(\"waitingForSet\") || (current && !current.finished)) return null;\n    if (frame.follow_active && frame.image) {\n        context.set(\"showingFollower\", true);\n        return [{ payload: { image: frame.image, status: \"Auto Framing · \" + frame.status } }, null];\n    }\n    if (!context.get(\"showingFollower\")) return null;\n    context.set(\"showingFollower\", false);\n    return [{ payload: { status: \"Auto Framing paused.\" }, reset: true }, null];\n}\nif (msg.resetAngle) context.set(\"showingFollower\", false);\n// Pictures can arrive after the final score or after the next set has started.\nif (frame.exercise_id && current && (current.finished || frame.exercise_id !== current.exercise ||\n        (frame.session_id && frame.session_id !== current.id))) return null;\nif (!frame.exercise_id && !msg.resetAngle && (context.get(\"showingFollower\") || context.get(\"waitingForSet\") || (current && !current.finished)) &&\n        frame.status === \"Choose an exercise to see your set.\") return null;\n\nif (frame.exercise_id && context.get(\"waitingForSet\")) context.set(\"waitingForSet\", false);\nconst picture = { payload: frame };\nif (!frame.exercise_id) picture.reset = true;  // Cancel the camera timeout when idle.\nlet gauge = null;\nif (msg.resetAngle) {\n    gauge = { payload: 0, class: \"exercise-angle-empty\" };\n    context.set(\"hasAngle\", false);\n} else if (Number.isFinite(frame.angle_degrees)) {\n    gauge = { payload: Math.round(frame.angle_degrees) };\n    if (!context.get(\"hasAngle\")) {\n        gauge.class = \"exercise-angle-live\";\n        context.set(\"hasAngle\", true);\n    }\n}\nreturn [picture, gauge];",
         "outputs": 2,
         "timeout": "",
         "noerr": 0,
@@ -512,201 +515,6 @@
         ]
     },
     {
-        "id": "35102aa20411b49e",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Forward",
-        "label": "Forward",
-        "order": 2,
-        "width": "2",
-        "height": "1",
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "forward",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": false,
-        "enablePointerdown": true,
-        "pointerdownPayload": "forward",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": true,
-        "pointerupPayload": "stop",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 760,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "83eab3b96d437c08",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Reverse",
-        "label": "Reverse",
-        "order": 8,
-        "width": "2",
-        "height": "1",
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "reverse",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": false,
-        "enablePointerdown": true,
-        "pointerdownPayload": "reverse",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": true,
-        "pointerupPayload": "stop",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 800,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "b310c6c699c01028",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Left",
-        "label": "Left",
-        "order": 4,
-        "width": "2",
-        "height": "1",
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "left",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": false,
-        "enablePointerdown": true,
-        "pointerdownPayload": "left",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": true,
-        "pointerupPayload": "stop",
-        "pointerupPayloadType": "str",
-        "x": 110,
-        "y": 840,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "e813c4b5a97556a8",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Right",
-        "label": "Right",
-        "order": 6,
-        "width": "2",
-        "height": "1",
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "right",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": false,
-        "enablePointerdown": true,
-        "pointerdownPayload": "right",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": true,
-        "pointerupPayload": "stop",
-        "pointerupPayloadType": "str",
-        "x": 110,
-        "y": 880,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "806aa2b370c09399",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Stop robot",
-        "label": "Stop",
-        "order": 5,
-        "width": "2",
-        "height": "1",
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "stop",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 90,
-        "y": 920,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
         "id": "b638ec1d46f49b11",
         "type": "debug",
         "z": "c3799b409478841a",
@@ -727,7 +535,7 @@
         "type": "function",
         "z": "c3799b409478841a",
         "name": "Set drive speeds",
-        "func": "const driveCommand = msg.payload;\nlet forwardMetersPerSecond = 0;\nlet turnRadiansPerSecond = 0;\n\n// Stop (including a button release) leaves both speeds at zero.\nif (driveCommand === \"forward\") {\n    forwardMetersPerSecond = 0.05;\n} else if (driveCommand === \"reverse\") {\n    forwardMetersPerSecond = -0.05;\n} else if (driveCommand === \"left\") {\n    turnRadiansPerSecond = 0.3;\n} else if (driveCommand === \"right\") {\n    turnRadiansPerSecond = -0.3;\n} else if (driveCommand !== \"stop\") {\n    return null; // Ignore unknown commands.\n}\n\n// A ROS Twist uses linear.x for forward speed and angular.z for turning.\nmsg.payload = {\n    linear:  { x: forwardMetersPerSecond, y: 0, z: 0 },\n    angular: { x: 0, y: 0, z: turnRadiansPerSecond }\n};\nreturn msg;",
+        "func": "let forward = 0;\nlet turn = 0;\nswitch(msg.payload) {\n    case \"forward\": forward = 0.10; break;\n    case \"reverse\": forward = -0.10; break;\n    case \"left\":    turn = 0.45; break;\n    case \"right\":   turn = -0.45; break;\n    case \"stop\":    break;\n    default:        return null;\n}\nmsg.payload = { linear: {x: forward, y: 0, z: 0}, angular: {x: 0, y: 0, z: turn} };\nreturn msg;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -749,7 +557,7 @@
         "z": "c3799b409478841a",
         "name": "Publish manual drive",
         "connection": "7d9dc504611d3fc2",
-        "topic": "/trainerbot/manual_drive",
+        "topic": "/trainerbot/base_drive",
         "rosType": "geometry_msgs/msg/Twist",
         "validation": "off",
         "latch": false,
@@ -794,8 +602,8 @@
         "type": "function",
         "z": "c3799b409478841a",
         "name": "Read session data",
-        "func": "// The Pi sends ExerciseSet.to_record() as JSON text for the score and report.\nmsg.payload = JSON.parse(msg.payload.data);\nreturn msg;",
-        "outputs": 1,
+        "func": "// ROS can replay recent scores after a reconnect. Only progress the set on screen.\n// These two fields order live updates. Reports keep the exercise data alone.\nconst { node_run_id: run, set_number: number, ...set } = JSON.parse(msg.payload.data);\nconst current = flow.get(\"exerciseOnScreen\");\nconst newSet = !current || current.id !== set.session_id;\nconst finished = set.status === \"finished\";\nconst startTime = Date.parse(set.started_at);\nmsg.payload = set;\nif (newSet) {\n    // Remember more IDs than the ten records retained by ROS.\n    const recent = context.get(\"recentSets\") || [];\n    const runs = context.get(\"nodeRuns\") || [];\n    const hasSequence = typeof run === \"string\" && Number.isInteger(number);\n    // A Pi can boot with yesterday's date. Its set number still increases.\n    const older = hasSequence\n        ? runs.indexOf(run) > 0 || (current?.run === run && number <= current.number)\n        : finished && current && startTime < current.startTime;  // Older robot versions.\n    if (recent.includes(set.session_id) || older) {\n        return [null, finished ? msg : null, null];\n    }\n    if (hasSequence && !runs.includes(run)) context.set(\"nodeRuns\", [run, ...runs].slice(0, 12));\n    context.set(\"recentSets\", [set.session_id, ...recent].slice(0, 12));\n} else if (current.finished || (!finished && set.rep_count <= current.reps)) {\n    // A replayed finish may still need its PDF if a previous save failed.\n    return finished ? [null, msg, null] : null;\n}\nflow.set(\"exerciseOnScreen\", { id: set.session_id, exercise: set.exercise, startTime, run, number, finished, reps: set.rep_count });\n\n// At either end of a set, clear its old picture and angle.\nlet reset = null;\nif (newSet || finished) {\n    const frame = finished ? { status: \"Choose an exercise to see your set.\" }\n        : { exercise_id: set.exercise, session_id: set.session_id, status: \"Waiting for the robot camera.\" };\n    reset = { resetAngle: true, payload: frame };\n}\nreturn [msg, msg, reset];",
+        "outputs": 3,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
@@ -805,9 +613,19 @@
         "y": 1040,
         "wires": [
             [
-                "exercise-score-widget",
+                "exercise-score-widget"
+            ],
+            [
                 "exercise-save-session"
+            ],
+            [
+                "elbow-show-frame"
             ]
+        ],
+        "outputLabels": [
+            "Score",
+            "Report",
+            "Reset camera and angle"
         ]
     },
     {
@@ -821,7 +639,7 @@
         "order": 1,
         "width": 6,
         "height": 0,
-        "format": "<template>\n    <section v-if=\"msg?.payload\" aria-live=\"polite\">\n        <p>\n            <strong>{{ msg.payload.exercise_name }}</strong>\n            · {{ msg.payload.status === 'active' ? 'In progress' : 'Finished' }}\n        </p>\n        <!-- rep_count comes from the Pi. Each update replaces the displayed score. -->\n        <p>\n            <strong style=\"font-size: 1.7em\">{{ msg.payload.rep_count }}</strong>\n            {{ msg.payload.rep_count === 1 ? 'rep' : 'reps' }}\n        </p>\n        <p v-if=\"msg.payload.status === 'active' && msg.payload.exercise === 'core_reach' && msg.payload.counting_rule\">\n            One rep: lean forward at least {{ msg.payload.counting_rule.lean_degrees }}° from your start\n            and return to within {{ msg.payload.counting_rule.return_degrees }}°.\n        </p>\n        <p v-else-if=\"msg.payload.status === 'active' && msg.payload.counting_rule\">\n            One rep: {{ msg.payload.counting_rule.extended_degrees }}° or more\n            → {{ msg.payload.counting_rule.bent_degrees }}° or less\n            → back to {{ msg.payload.counting_rule.extended_degrees }}° or more.\n        </p>\n        <p v-if=\"msg.payload.status === 'finished'\">\n            Session time: {{ msg.payload.elapsed_seconds.toFixed(1) }} s\n        </p>\n    </section>\n    <p v-else>Your rep count will appear here when your set starts.</p>\n</template>",
+        "format": "<template>\n    <section v-if=\"msg?.payload\" aria-live=\"polite\">\n        <p>\n            <strong>{{ msg.payload.exercise_name }}</strong>\n            · {{ msg.payload.status === 'active' ? 'In progress' : 'Finished' }}\n        </p>\n        <!-- rep_count comes from the Pi. Each update replaces the displayed score. -->\n        <p>\n            <strong style=\"font-size: 1.7em\">{{ msg.payload.rep_count }}</strong>\n            {{ msg.payload.rep_count === 1 ? 'rep' : 'reps' }}\n        </p>\n        <p v-if=\"msg.payload.status === 'active' && msg.payload.exercise === 'core_reach' && msg.payload.counting_rule?.upright_hip_degrees != null\">\n            Start with a hip angle of {{ msg.payload.counting_rule.upright_hip_degrees }}° or more,\n            lean to {{ msg.payload.counting_rule.flexed_hip_degrees }}° or less, then return to {{ msg.payload.counting_rule.upright_hip_degrees }}° or more.\n        </p>\n        <p v-else-if=\"msg.payload.status === 'active' && msg.payload.exercise === 'core_reach' && msg.payload.counting_rule?.lean_degrees != null\">\n            One rep: lean forward at least {{ msg.payload.counting_rule.lean_degrees }}° from your start\n            and return to within {{ msg.payload.counting_rule.return_degrees }}°.\n        </p>\n        <p v-else-if=\"msg.payload.status === 'active' && msg.payload.counting_rule\">\n            One rep: {{ msg.payload.counting_rule.extended_degrees }}° or more\n            → {{ msg.payload.counting_rule.bent_degrees }}° or less\n            → back to {{ msg.payload.counting_rule.extended_degrees }}° or more.\n        </p>\n        <p v-if=\"msg.payload.status === 'finished'\">\n            Session time: {{ msg.payload.elapsed_seconds.toFixed(1) }} s\n        </p>\n    </section>\n    <p v-else>Your rep count will appear here when your set starts.</p>\n</template>\n<style>\n/* Keep the dial's space while it has no reading. Show a dash instead of a false zero. */\n.exercise-angle-empty:not(.exercise-angle-live) .nrdb-ui-gauge-value > *,\n.exercise-angle-empty:not(.exercise-angle-live) #needle,\n.exercise-angle-empty:not(.exercise-angle-live) #arc { visibility: hidden; }\n.exercise-angle-empty:not(.exercise-angle-live) .nrdb-ui-gauge-value::after {\n    content: \"—\"; position: absolute; inset-inline: 0; top: 45%;\n    text-align: center; font-size: 2rem; color: #69737b;\n}\n</style>",
         "storeOutMessages": false,
         "passthru": false,
         "resendOnRefresh": true,
@@ -837,7 +655,7 @@
         "type": "function",
         "z": "c3799b409478841a",
         "name": "Save session and report",
-        "func": "const set = msg.payload;\n// Active records update the score. Only a finished set needs files.\nif (set.status !== \"finished\") return null;\n\ntry {\n    const saveExerciseSession = global.get(\"saveExerciseSession\");\n    const filename = await saveExerciseSession(set);\n    msg.payload = \"Report saved for \" + set.exercise_name + \" in outputs/reports/\" + filename;\n} catch (error) {\n    node.error(error, msg);\n    msg.payload = \"Could not save \" + set.exercise_name + \" (\" + set.session_id + \"). \" + error.message;\n}\nreturn msg;",
+        "func": "const set = msg.payload;\nif (set.status !== \"finished\") return { payload: \"\" };\nif (context.get(\"savedSession\") === set.session_id) return null;\n\nlet notice;\ntry {\n    await global.get(\"saveExerciseSession\")(set);\n    context.set(\"savedSession\", set.session_id);\n    notice = \"PDF saved in outputs/reports.\";\n} catch (error) {\n    node.error(error, msg);\n    notice = \"Could not save the PDF.\";\n}\n// A slow disk or a replay can finish an older report during a new set.\nif (flow.get(\"exerciseOnScreen\")?.id !== set.session_id) return null;\nreturn { payload: notice };",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -885,7 +703,7 @@
         "order": 5,
         "width": 6,
         "height": 0,
-        "format": "<template>\n    <p>Sit upright with your left side facing the camera before selecting <strong>Seated Forward Lean</strong>.</p>\n</template>",
+        "format": "<template>\n    <p>For <strong>Seated Forward Lean</strong>, sit sideways with your shoulder, hip and knee in view.</p>\n</template>",
         "storeOutMessages": false,
         "passthru": false,
         "resendOnRefresh": true,

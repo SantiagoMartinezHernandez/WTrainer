@@ -18,7 +18,7 @@ class ExerciseSetTests(unittest.TestCase):
                 clock.return_value = 12
                 report = exercise_set.to_record(finished=True)
                 self.assertEqual((report["rep_count"], report["elapsed_seconds"]), (2, 12))
-                self.assertTrue(report["counting_rule"]["both_elbows_required"])
+                self.assertEqual(report["counting_rule"]["tracked_elbows"], "either")
                 self.assertIsNone(report["reps"][0]["interval_seconds"])
                 # Rep 1 ended at 4 s. Rep 2 moved from 7 to 9 s after a 3 s pause.
                 self.assertEqual(report["reps"][1], {
@@ -36,25 +36,48 @@ class ExerciseSetTests(unittest.TestCase):
         self.assertFalse(exercise_set.count_rep_if_complete(155, 155))
         self.assertEqual(len(exercise_set.reps), 1)
 
-    def test_both_elbows_must_reach_each_posture(self):
+    def test_either_elbow_can_complete_the_whole_cycle(self):
         for exercise in ("pull_up", "dip"):
-            with self.subTest(exercise=exercise):
-                exercise_set = ExerciseSet(exercise)
-                for left, right in [
-                    (165, 145), (85, 85), (150, 150),  # Only one arm was straight at the start.
-                    (75, 100), (100, 75), (150, 150),  # Neither frame has both arms bent.
-                    (90, 90), (165, 145), (145, 165),  # Each arm straightens separately.
-                ]:
-                    self.assertFalse(exercise_set.count_rep_if_complete(left, right))
-                self.assertTrue(exercise_set.count_rep_if_complete(150, 150))
-                self.assertEqual(len(exercise_set.reps), 1)
+            for other_arm in (None, 155):
+                for side in ("left", "right"):
+                    with self.subTest(exercise=exercise, side=side, other=other_arm):
+                        exercise_set = ExerciseSet(exercise)
+                        for angle in (150, 90, 150):
+                            pair = (angle, other_arm) if side == "left" else (other_arm, angle)
+                            exercise_set.count_rep_if_complete(*pair)
+                        self.assertEqual(len(exercise_set.reps), 1)
 
-    def test_forward_lean_requires_target_and_return_after_tracking_loss(self):
+    def test_two_arms_can_finish_apart_and_count_once(self):
+        exercise_set = ExerciseSet("dip")
+        for pair in [(160, 160), (85, 90), (155, 120), (155, 155)]:
+            exercise_set.count_rep_if_complete(*pair)
+        self.assertEqual(len(exercise_set.reps), 1)
+        # Right stays visible throughout this next rep, including when left disappears.
+        for pair in [(140, 140), (None, 90), (None, 150)]:
+            exercise_set.count_rep_if_complete(*pair)
+        self.assertEqual(len(exercise_set.reps), 2)
+
+    def test_switching_visible_arms_cannot_finish_half_a_rep(self):
+        exercise_set = ExerciseSet("pull_up")
+        for pair in [(160, None), (90, None), (None, 160), (None, 85), (160, None)]:
+            self.assertFalse(exercise_set.count_rep_if_complete(*pair))
+
+    def test_forward_lean_counts_a_complete_cycle_on_either_visible_side(self):
+        for right_side in (False, True):
+            exercise_set = ExerciseSet("core_reach")
+            # First seen already leaning, a shallow reach, then one full reach and return.
+            angles = [60, 90, 70, 90, 65, 60, 80, 85, 90]
+            pairs = [(None, a) if right_side else (a, None) for a in angles]
+            completed = [exercise_set.count_rep_if_complete(*pair) for pair in pairs]
+            self.assertEqual(completed, [False] * 7 + [True, False])
+            report = exercise_set.to_record(finished=True)
+            self.assertEqual(report["rep_count"], 1)
+            self.assertEqual(report["counting_rule"], {"upright_hip_degrees": 85, "flexed_hip_degrees": 65})
+
+    def test_forward_lean_cannot_join_two_halves_after_tracking_loss_or_double_count(self):
         exercise_set = ExerciseSet("core_reach")
-        for angle in (0, -25, 0, 19, 0, 22, None, 24, 0, 22, 24, 6):
-            self.assertFalse(exercise_set.count_rep_if_complete(angle))
-        self.assertTrue(exercise_set.count_rep_if_complete(5))
-        self.assertFalse(exercise_set.count_rep_if_complete(2))
-        report = exercise_set.to_record(finished=True)
-        self.assertEqual(report["rep_count"], 1)
-        self.assertEqual(report["counting_rule"], {"lean_degrees": 20, "return_degrees": 5})
+        for pair in [(90, None), (60, None), (None, 90), (None, 60), (90, None)]:
+            self.assertFalse(exercise_set.count_rep_if_complete(*pair))
+        for pair in [(90, 90), (60, 60), (88, 80), (90, 90)]:
+            exercise_set.count_rep_if_complete(*pair)
+        self.assertEqual(len(exercise_set.reps), 1)

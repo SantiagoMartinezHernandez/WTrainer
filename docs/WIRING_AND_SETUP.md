@@ -50,14 +50,18 @@ The [main demo](../README.md#start-the-demo) uses the Pi for ROS and the laptop 
 
 ## Use the existing exercise camera environment
 
-In a Pi terminal with the integration workspace sourced, check `python3 -c "import rclpy, mediapipe, cv2"`. If those imports work and the pose model is present, use the normal launch. If MediaPipe is in Assaf's existing virtual environment, test it in the same terminal:
+The prepared lab archive supplies the exercise code and pose model. The lab Pi supplies ROS 2 Jazzy, `colcon`, the TurtleBot base and sensor drivers. Keep the robot's working `TURTLEBOT3_MODEL` and `LDS_MODEL` settings. For this Burger, `echo "$TURTLEBOT3_MODEL"` normally prints `burger`.
+
+If the [lab package check](../README.md#3-install-the-current-exercise-code-on-the-pi) reports a missing camera or bridge package, the corresponding Ubuntu packages are `ros-jazzy-usb-cam`, `ros-jazzy-compressed-image-transport`, `ros-jazzy-rosbridge-server` and `ros-jazzy-rosapi`. Use `sudo apt install PACKAGE` for the missing dependency on a connection with internet and the ROS Jazzy package repository configured. Switch back to ProFab for the demo. For a missing TurtleBot package, first source the existing `~/turtlebot3_ws/install/setup.bash` and repeat the check.
+
+First run the system Python model check in the [lab instructions](../README.md#3-install-the-current-exercise-code-on-the-pi). If it fails and this Pi has the earlier camera virtual environment, try its interpreter in the same sourced Pi terminal.
 
 ```bash
 export TRAINERBOT_VISION_PYTHON="$HOME/trainerbot-elbow/.venv-compat/bin/python"
 export TRAINERBOT_VISION_LIBS="$HOME/trainerbot-elbow/native/usr/lib/aarch64-linux-gnu"
-LD_LIBRARY_PATH="$TRAINERBOT_VISION_LIBS:$LD_LIBRARY_PATH" "$TRAINERBOT_VISION_PYTHON" -c "import rclpy, sensor_msgs, cv2, mediapipe, trainerbot_rehab"
+LD_LIBRARY_PATH="$TRAINERBOT_VISION_LIBS:$LD_LIBRARY_PATH" "$TRAINERBOT_VISION_PYTHON" -c 'from exercise_app.exercises.exercise_node import ExerciseNode; from trainerbot_rehab.laptop.vision_pose_node import VisionPoseNode; from exercise_app.exercises.arm_tracking import create_pose_detector; create_pose_detector().close(); print("Camera model ready")'
 ```
 
-After a successful import check, run the normal Pi launch in that terminal. These two settings apply only to the vision process. If the lab model lives elsewhere, set `POSE_LANDMARKER_MODEL_PATH` to its existing local `.task` file. For offline speech, the default Vosk model folder is `~/.cache/trainerbot_vosk/model`. An alternate folder can be selected with `VOSK_MODEL_PATH`.
+After **Camera model ready**, run the normal Pi launch in that terminal. These settings select the Python interpreter and libraries for both vision nodes. If the lab model lives elsewhere, set `POSE_LANDMARKER_MODEL_PATH` to its existing local `.task` file before the check. For offline speech, the default Vosk model folder is `~/.cache/trainerbot_vosk/model`. An alternate folder can be selected with `VOSK_MODEL_PATH`.
 
 The original [WTrainer repository](https://github.com/SantiagoMartinezHernandez/WTrainer) contains Santi's hardware setup history.

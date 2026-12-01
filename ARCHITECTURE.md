@@ -19,10 +19,12 @@ flowchart TD
     S --> C
     C -->|active_exercise| A
     C -->|active_exercise| V
-    C -->|stationary mode for Page 1 sets| M
+    C -->|follow_enable · start or pause wheel tracking| M
     CAMERA -->|image_raw/compressed| A
     CAMERA -->|image_raw/compressed| V
     A -->|frame| T
+    T -->|target_observation · shoulders during pull-ups and dips| M
+    V -->|target_observation · idle or guided exercise| M
     T -->|angle| E
     T -->|exercise preview| D
     E -->|session record| D
@@ -36,8 +38,11 @@ The diagram abbreviates ROS topic names. The exercise node publishes the tracker
 | `/image_raw/compressed` | The camera driver publishes one stream. Assaf’s node processes it during a Page 1 set. Santi’s node handles guided vision outside those sets. |
 | `/trainerbot/selected_game` → `/trainerbot/active_exercise` | Dashboard buttons request a selection. The coach announces the active choice to both exercise systems and the wheel controller. |
 | `/trainerbot/exercises/preview` | Assaf’s annotated image and measured angle go to Page 1. |
+| `/trainerbot/follow_enable` → `/trainerbot/follow_active` | The coach requests following. The controller confirms its actual mode so Santi’s camera overlay shows the wheel controller’s state. |
+| `/trainerbot/elbow_preview` | Santi’s dashboard shares its existing framing picture with Page 1 through a Node-RED link while following outside an exercise. |
 | `/trainerbot/exercises/session` | Each record updates the score. The finished record also goes to the report writer. |
-| `/trainerbot/manual_drive` | The manual-drive buttons on Page 1 connect to the robot’s wheel controller. |
+| `/trainerbot/base_drive` | Page 1 sends chassis speeds to the wheel controller while a drive button is held. Releasing it sends zero. Santi’s camera-relative step input remains on `/trainerbot/manual_drive`. |
+| `/trainerbot/target_observation` | During pull-ups and dips the exercise node uses its existing pose detection to send the shoulder midpoint and width. Santi’s vision node supplies these in idle or guided mode. The controller checks the session ID before using them. |
 
 The [exercise walkthrough](exercise_app/README.md) follows one set from the camera to a saved PDF. [Santi’s dashboard](trainerbot_rehab/dashboard/flows.json) and [guided coach](trainerbot_rehab/laptop/rehab_coach_node.py) continue to handle his exercises, voice and framing. The Pi runs the ROS nodes, and Node-RED runs on the laptop through the [SSH connection](README.md).
 
