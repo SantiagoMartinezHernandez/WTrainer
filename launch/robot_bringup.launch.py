@@ -25,7 +25,7 @@ def generate_launch_description():
     gpio_pin_arg = DeclareLaunchArgument("gpio_pin", default_value="12")
     alsa_mic_arg = DeclareLaunchArgument("alsa_mic", default_value="auto")
     mic_start_active_arg = DeclareLaunchArgument("mic_start_active", default_value="false")
-    alsa_speaker_arg = DeclareLaunchArgument("alsa_speaker", default_value="default")
+    alsa_speaker_arg = DeclareLaunchArgument("alsa_speaker", default_value="auto")
     enable_speaker_arg = DeclareLaunchArgument("enable_speaker", default_value="false")
     speaker_mode_arg = DeclareLaunchArgument("speaker_mode", default_value="alsa")
     speaker_pwm_pin_arg = DeclareLaunchArgument("speaker_pwm_pin", default_value="13")

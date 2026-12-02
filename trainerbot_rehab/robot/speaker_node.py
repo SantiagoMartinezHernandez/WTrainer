@@ -12,6 +12,7 @@ import hashlib
 import math
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -63,13 +64,45 @@ CHIMES = {
 }
 
 
+def _resolve_alsa_playback_device(requested: str) -> str:
+    """Resolve 'auto' to an I2S playback ALSA device via `aplay -l`."""
+    req = requested.strip()
+    if req and req.lower() != "auto":
+        return req
+    try:
+        res = subprocess.run(
+            ["aplay", "-l"], capture_output=True, text=True, timeout=3
+        )
+        for line in res.stdout.splitlines():
+            m = re.match(r"^card\s+(\d+):", line, re.IGNORECASE)
+            if not m:
+                continue
+            card_num = m.group(1)
+            lower = line.lower()
+            if any(
+                k in lower
+                for k in (
+                    "googlevoicehat",
+                    "voicehat",
+                    "sndrpigooglevoi",
+                    "max98357",
+                    "hifiberry",
+                    "i2s",
+                )
+            ):
+                return f"plughw:{card_num},0"
+    except Exception:
+        pass
+    return "default"
+
+
 class SpeakerNode(Node):
     """Plays Gemini 24 kHz PCM streams, local TTS text, and synthesized chimes."""
 
     def __init__(self):
         super().__init__("speaker_node")
 
-        self.declare_parameter("alsa_device", "default")
+        self.declare_parameter("alsa_device", "auto")
         self.declare_parameter("speaker_mode", "alsa")   # 'alsa' or 'pwm_gpio' (chime test only)
         self.declare_parameter("pwm_gpio_pin", 13)       # Physical Pin 33 (avoids GPIO 18 I2S & GPIO 12 servo)
         self.declare_parameter("pcm_sample_rate", 24000)
@@ -79,7 +112,9 @@ class SpeakerNode(Node):
         self.declare_parameter("tts_voice", "en-gb")     # Offline espeak-ng fallback voice
         self.declare_parameter("tts_speed", 155)
 
-        self.alsa_device = str(self.get_parameter("alsa_device").value)
+        self.alsa_device = _resolve_alsa_playback_device(
+            str(self.get_parameter("alsa_device").value)
+        )
         self.speaker_mode = str(self.get_parameter("speaker_mode").value).lower()
         self.pwm_gpio_pin = int(self.get_parameter("pwm_gpio_pin").value)
         self.pcm_rate = int(self.get_parameter("pcm_sample_rate").value)
@@ -333,7 +368,12 @@ class SpeakerNode(Node):
             ff.wait(timeout=5)
             return ap.returncode == 0
         if self.has_mpg123:
-            subprocess.run(["mpg123", "-q", mp3_path], timeout=20, check=True)
+            cmd = (
+                ["mpg123", "-q", "-a", self.alsa_device, mp3_path]
+                if (not self.use_pulse and self.alsa_device and self.alsa_device != "default")
+                else ["mpg123", "-q", mp3_path]
+            )
+            subprocess.run(cmd, timeout=20, check=True)
             return True
         return False
 
