@@ -8,23 +8,25 @@ sole authority publishing `/cmd_vel` and `/trainerbot/camera_tilt`.
   from the Laptop's `vision_pose_node` via `/trainerbot/target_observation`.
 - Reads local `/scan` LiDAR directly on the Pi (zero Wi-Fi latency) and filters
   the camera FOV cone with foreground-cluster extraction to reject walls.
-- Connection-loss fail-safe watchdog: if no observation arrives within 0.6 s,
+- Connection-loss watchdog: if observations stop for the configured timeout,
   resets PID loops and commands zero velocity `(0.0, 0.0)`.
-- Enforces local 0.35 m front/rear LiDAR emergency stops on both PID and manual drive.
+- Uses front/rear LiDAR distances when a scan is available.
 """
 
 import json
 import math
 import os
+import signal
 import time
 
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Int32, String
 
 from trainerbot_rehab.common.pid import PIDController
 
@@ -38,6 +40,8 @@ ALLOWED_MANUAL_STEP_VELOCITIES = {
     (0.0, 0.45),
     (0.0, -0.45),
 }
+# The coach's selection and ROS wheel discovery can arrive just after Start.
+FOLLOW_DISCOVERY_SECONDS = 5.0
 
 
 class RobotPIDControllerNode(Node):
@@ -64,7 +68,10 @@ class RobotPIDControllerNode(Node):
         self.declare_parameter("tilt_max_step_deg", 5.0)
         self.declare_parameter("watchdog_timeout_sec", 1.8)
 
-        self.follow_enabled = bool(self.get_parameter("start_following").value)
+        self.follow_request_until = (time.monotonic() + FOLLOW_DISCOVERY_SECONDS
+                                     if self.get_parameter("start_following").value else 0.0)
+        self.follow_enabled = False
+        self.active_session_id = None
         self.use_twist_stamped = bool(self.get_parameter("use_twist_stamped").value)
         self.camera_reversed = bool(self.get_parameter("camera_reversed").value)
         self.target_distance = float(self.get_parameter("target_distance").value)
@@ -110,14 +117,18 @@ class RobotPIDControllerNode(Node):
         self._watchdog_tripped = False
 
         self.latest_scan = None
+        self.last_scan_time = 0.0
         self.person_distance = None
         self.cmd_linear_x = 0.0
         self.cmd_angular_z = 0.0
 
-        # Manual drive override (0.5s safe step from Node-RED)
+        # Both manual inputs expire if their sender stops refreshing them.
         self.manual_linear_x = 0.0
         self.manual_angular_z = 0.0
         self.manual_until = 0.0
+        self.dashboard_connected = False
+        # The coach sends its current exercise (or {}) when a controller joins.
+        self.stationary_exercise = True
 
         # Publishers
         self.tilt_pub = self.create_publisher(Float32, "/trainerbot/camera_tilt", 10)
@@ -133,19 +144,25 @@ class RobotPIDControllerNode(Node):
             self.cmd_vel_pub = self.create_publisher(TwistStamped, "/cmd_vel", 10)
             self.publish_stamped = True
 
-        # Subscriptions
-        selftest_qos = QoSProfile(
+        # Keep the last state so a dashboard opened later sees whether the controller is following.
+        retained = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
+        self.follow_active_pub = self.create_publisher(Bool, "/trainerbot/follow_active", retained)
+        self.follow_active_pub.publish(Bool(data=False))
+
+        # Subscriptions
         self.create_subscription(LaserScan, "/scan", self._scan_callback, qos_profile_sensor_data)
         self.create_subscription(String, "/trainerbot/target_observation", self._observation_cb, 10)
         self.create_subscription(Bool, "/trainerbot/follow_enable", self._follow_enable_cb, 10)
-        self.create_subscription(Twist, "/trainerbot/manual_drive", self._manual_drive_cb, 10)
-        self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, 10)
-        self.create_subscription(Bool, "/trainerbot/servo_selftest_done", self._selftest_done_cb, selftest_qos)
+        self.create_subscription(Twist, "/trainerbot/manual_drive", self._manual_drive_cb, 1)
+        self.create_subscription(Twist, "/trainerbot/base_drive", self._base_drive_cb, 1)
+        self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, retained)
+        self.create_subscription(Bool, "/trainerbot/servo_selftest_done", self._selftest_done_cb, retained)
+        self.create_subscription(Int32, "/client_count", self._client_count_cb, retained)
 
         # 20 Hz real-time control loop + 1 Hz ready announcement
         self._servo_selftest_done = False
@@ -173,34 +190,85 @@ class RobotPIDControllerNode(Node):
     # -----------------------------------------------------------------
     # Subscriptions
     # -----------------------------------------------------------------
+    def _set_follow_active(self, active):
+        if self.follow_enabled != active:
+            self.follow_enabled = active
+            self.follow_active_pub.publish(Bool(data=active))
+
+    def _stop_motion(self):
+        self._set_follow_active(False)
+        self.follow_request_until = 0.0
+        self.manual_until = 0.0
+        self.cmd_linear_x = self.cmd_angular_z = 0.0
+        self.yaw_pid.reset()
+        self.dist_pid.reset()
+        self._publish_velocity(0.0, 0.0)
+
+    def _client_count_cb(self, msg: Int32):
+        connected = msg.data > 0
+        if self.dashboard_connected and not connected:
+            self._stop_motion()
+        self.dashboard_connected = connected
+
+    def _motion_available(self):
+        if self.stationary_exercise or not self.dashboard_connected:
+            return False
+        if self.count_publishers("/client_count") != 1:
+            self.dashboard_connected = False
+            self.follow_request_until = 0.0
+            return False
+        if self.count_publishers("/cmd_vel") != 1:
+            self.get_logger().warn("Drive paused: expected one /cmd_vel publisher.", throttle_duration_sec=3.0)
+            return False
+        wheel_type = "geometry_msgs/msg/TwistStamped" if self.publish_stamped else "geometry_msgs/msg/Twist"
+        return any(
+            endpoint.node_name == "turtlebot3_node" and endpoint.topic_type == wheel_type
+            for endpoint in self.get_subscriptions_info_by_topic("/cmd_vel")
+        )
+
     def _follow_enable_cb(self, msg: Bool):
-        self.follow_enabled = bool(msg.data)
-        if not self.follow_enabled:
-            self.yaw_pid.reset()
-            self.dist_pid.reset()
-            self._publish_velocity(0.0, 0.0)
-        self.get_logger().info(f"On-robot PID follower {'ENABLED' if self.follow_enabled else 'PAUSED'}")
+        if msg.data and self.follow_enabled and not self.manual_until:
+            return
+        self._stop_motion()
+        if msg.data and self.dashboard_connected:
+            # The control loop enables following once the selected mode and wheels are ready.
+            self.follow_request_until = time.monotonic() + FOLLOW_DISCOVERY_SECONDS
+        else:
+            self.get_logger().info("On-robot PID follower PAUSED")
 
     def _manual_drive_cb(self, msg: Twist):
-        req = (round(float(msg.linear.x), 3), round(float(msg.angular.z), 3))
-        self.get_logger().info(f"Manual drive received: linear_x={req[0]:+.3f}, angular_z={req[1]:+.3f}")
-        if req == (0.0, 0.0):
-            self.manual_linear_x = 0.0
-            self.manual_angular_z = 0.0
-            self.manual_until = 0.0
-            self._publish_velocity(0.0, 0.0)
-            return
+        self._manual_velocity(msg.linear.x, msg.angular.z)
 
-        if req in ALLOWED_MANUAL_STEP_VELOCITIES:
-            self.manual_linear_x, self.manual_angular_z = req
-        else:
-            self.manual_linear_x = max(-0.12, min(0.12, req[0]))
-            self.manual_angular_z = max(-0.5, min(0.5, req[1]))
+    def _base_drive_cb(self, msg: Twist):
+        # Page 1 controls the chassis. The shared clamp/publisher uses camera-forward.
+        forward = -msg.linear.x if self.camera_reversed else msg.linear.x
+        self._set_follow_active(False)
+        self._manual_velocity(forward, msg.angular.z)
+
+    def _manual_velocity(self, forward, turn):
+        req = (forward, turn)
+        if req not in ALLOWED_MANUAL_STEP_VELOCITIES or not self._motion_available():
+            self._stop_motion()
+            return
+        self.follow_request_until = 0.0
+        self.manual_linear_x, self.manual_angular_z = req
         self.manual_until = time.monotonic() + 0.6
 
     def _exercise_config_cb(self, msg: String):
         try:
             cfg = json.loads(msg.data)
+            self.stationary_exercise = bool(cfg.get("stationary")) or cfg.get("id") == "core_reach"
+            session_id = cfg.get("session_id")
+            ending_session = self.active_session_id is not None and not cfg.get("id")
+            if session_id != self.active_session_id:
+                self.active_session_id = session_id
+                self.person_detected = False
+                self.target_mid_x = self.person_distance = None
+                self.manual_until = 0.0
+                self.yaw_pid.reset()
+                self.dist_pid.reset()
+            if self.stationary_exercise or ending_session:
+                self._stop_motion()
             if "framing_distance_m" in cfg:
                 self.target_distance = float(cfg["framing_distance_m"])
             if "framing_tilt_offset_deg" in cfg:
@@ -218,11 +286,14 @@ class RobotPIDControllerNode(Node):
         except Exception:
             return
 
+        if self.stationary_exercise or obs.get("session_id") != self.active_session_id:
+            return  # Ignore late frames from the previous camera owner.
         detected = bool(obs.get("detected", False))
         self.person_detected = detected
         self.detected_pub.publish(Bool(data=detected))
 
         if not detected:
+            self.person_distance = None
             self.tilt_pid.reset()
             return
 
@@ -262,6 +333,7 @@ class RobotPIDControllerNode(Node):
     # -----------------------------------------------------------------
     def _scan_callback(self, scan_msg: LaserScan):
         self.latest_scan = scan_msg
+        self.last_scan_time = time.monotonic()
 
         if not self.person_detected or self.target_mid_x is None:
             self.person_distance = None
@@ -309,10 +381,28 @@ class RobotPIDControllerNode(Node):
     # -----------------------------------------------------------------
     def _control_loop(self):
         now = time.monotonic()
+        if self.latest_scan is not None and now - self.last_scan_time > self.watchdog_timeout:
+            self.latest_scan = None
+            self.person_distance = None
+        if self.follow_request_until:
+            if now >= self.follow_request_until:
+                self.follow_request_until = 0.0
+                self.get_logger().warn(
+                    "Auto framing timed out waiting for the dashboard, exercise mode or wheel driver. "
+                    "Press Start Auto Framing to retry."
+                )
+            elif self._motion_available():
+                self._set_follow_active(True)
+                self.follow_request_until = 0.0
+                self.get_logger().info("On-robot PID follower ENABLED")
+        if (self.manual_until or self.follow_enabled) and not self._motion_available():
+            self._stop_motion()
+            return
 
         # Priority 1: Manual drive button override (bump-guard 0.25m clamp only)
         if now < self.manual_until:
             vx = self._apply_safety_clamps(
+                # Forward means towards the camera's view, as in the follower.
                 self.manual_linear_x,
                 front_limit=self.min_manual_safety,
                 rear_limit=self.min_manual_safety,
@@ -321,6 +411,7 @@ class RobotPIDControllerNode(Node):
             self.cmd_linear_x, self.cmd_angular_z = vx, wz
             self._publish_velocity(vx, wz)
             return
+        self.manual_until = 0.0
 
         # Priority 2: Autonomous PID follower with fail-safe connection watchdog
         if not self.follow_enabled:
@@ -348,7 +439,10 @@ class RobotPIDControllerNode(Node):
 
         # Bidirectional camera-first distance control:
         # 1. If LiDAR OR camera says too close, back away (safety first!)
-        if self.person_distance is not None and self.person_distance < (self.target_distance - 0.12):
+        if self.latest_scan is None:
+            # Vision can still center the user. Without a scan it cannot check clearance.
+            linear_x = 0.0
+        elif self.person_distance is not None and self.person_distance < (self.target_distance - 0.12):
             dist_err = self.person_distance - self.target_distance
             raw_back = self.dist_pid.update(dist_err, measurement=self.person_distance)
             linear_x = max(-0.14, min(-0.05, raw_back))
@@ -443,15 +537,24 @@ class RobotPIDControllerNode(Node):
             self.cmd_vel_pub.publish(msg)
 
     def destroy_node(self):
-        self._publish_velocity(0.0, 0.0)
+        if rclpy.ok():
+            self._stop_motion()
         super().destroy_node()
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Keep ROS alive long enough to publish the final stop on Ctrl+C or SSH exit.
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+
+    def interrupt(_signal, _frame):
+        raise KeyboardInterrupt
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
     node = RobotPIDControllerNode()
     try:
-        rclpy.spin(node)
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)
     except KeyboardInterrupt:
         pass
     finally:

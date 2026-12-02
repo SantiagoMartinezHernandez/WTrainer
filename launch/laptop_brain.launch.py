@@ -2,13 +2,14 @@
 
 Starts on the Laptop:
   1. rosbridge_websocket (port 9090 for native Node-RED Dashboard)
-  2. vision_pose_node (MediaPipe Pose perception + anonymized joint angles + preview)
+  2. vision_pose_node (guided tracking) + exercise_node (pull-up/dip tracking and scoring)
   3. rehab_coach_node (exercise catalog, safety-first game loop, victory chime)
   4. gemini_live_node (gemini-3.8-live voice coaching & routine suggestion)
   5. speaker_node (plays chimes, TTS & Gemini voice on Laptop speakers by default
      until MAX98357A arrives; set enable_laptop_speaker:=false when Pi speaker is active)
 """
 
+import os
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
@@ -27,7 +28,10 @@ def generate_launch_description():
         executable="rosbridge_websocket",
         name="rosbridge_websocket",
         output="screen",
-        parameters=[{"port": 9090, "address": "0.0.0.0"}],
+        parameters=[{
+            "port": 9090, "address": "127.0.0.1",
+            "websocket_ping_interval": 1.0, "websocket_ping_timeout": 4.0,
+        }],
     )
 
     rosapi_node = Node(
@@ -37,10 +41,25 @@ def generate_launch_description():
         output="screen",
     )
 
+    camera_python = os.environ.get("TRAINERBOT_VISION_PYTHON")
+    camera_env = {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, (
+        os.environ.get("TRAINERBOT_VISION_LIBS"), os.environ.get("LD_LIBRARY_PATH"),
+    )))}
+
     vision_pose_node = Node(
         package="trainerbot_rehab",
         executable="vision_pose_node",
+        prefix=camera_python,
+        additional_env=camera_env,
         name="vision_pose_node",
+        output="screen",
+    )
+
+    exercise_node = Node(
+        package="trainerbot_rehab",
+        executable="exercise_node",
+        prefix=camera_python,
+        additional_env=camera_env,
         output="screen",
     )
 
@@ -77,6 +96,7 @@ def generate_launch_description():
         rosbridge_node,
         rosapi_node,
         vision_pose_node,
+        exercise_node,
         rehab_coach_node,
         gemini_live_node,
         laptop_speaker_node,

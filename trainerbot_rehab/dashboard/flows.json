@@ -1,58 +1,19 @@
 [
     {
-        "id": "c3799b409478841a",
+        "id": "santi-c3799b409478841a",
         "type": "tab",
-        "label": "TrainerBot Rehab",
+        "label": "Santi's robot tools",
         "disabled": false,
-        "info": "Upgraded Node-RED Dashboard 2.0 flow (runs natively on Laptop without Docker). Compatible with phone access via http://<LAPTOP_IP>:1880/dashboard/page1.",
+        "info": "Guided exercises, auto-framing, voice controls and robot telemetry from WTrainer. Manual drive is on the Pull-ups and dips page.",
         "env": []
     },
     {
-        "id": "0dd31811a2ba8309",
-        "type": "ui-base",
-        "name": "TrainerBot Rehab",
-        "path": "/dashboard",
-        "appIcon": "",
-        "includeClientData": true,
-        "acceptsClientConfig": [
-            "ui-notification",
-            "ui-control"
-        ],
-        "showPathInSidebar": false,
-        "headerContent": "page",
-        "navigationStyle": "default",
-        "titleBarStyle": "default",
-        "showReconnectNotification": true,
-        "notificationDisplayTime": 1,
-        "showDisconnectNotification": true,
-        "allowInstall": false
-    },
-    {
-        "id": "f321032e95830ca3",
-        "type": "ui-theme",
-        "name": "Rehab Theme",
-        "colors": {
-            "surface": "#fcfcfd",
-            "primary": "#0d74ce",
-            "bgPage": "#f9f9fb",
-            "groupBg": "#ffffff",
-            "groupOutline": "#d9d9e0"
-        },
-        "sizes": {
-            "density": "default",
-            "pagePadding": "12px",
-            "groupGap": "12px",
-            "groupBorderRadius": "6px",
-            "widgetGap": "10px"
-        }
-    },
-    {
-        "id": "16b3f252c3c9782f",
+        "id": "santi-16b3f252c3c9782f",
         "type": "ui-page",
-        "name": "TrainerBot Rehab",
+        "name": "Santi's robot tools",
         "ui": "0dd31811a2ba8309",
-        "path": "/page1",
-        "icon": "home",
+        "path": "/santi",
+        "icon": "robot",
         "layout": "grid",
         "theme": "f321032e95830ca3",
         "breakpoints": [
@@ -78,30 +39,16 @@
             }
         ],
         "tabs": [],
-        "order": 1,
+        "order": 2,
         "className": "",
         "visible": "true",
         "disabled": "false"
     },
     {
-        "id": "7d9dc504611d3fc2",
-        "type": "ros2-connection",
-        "name": "Laptop ROS",
-        "host": "127.0.0.1",
-        "port": 9090,
-        "tls": false,
-        "verifyTls": true,
-        "path": "",
-        "url": "",
-        "reconnectMin": 1,
-        "reconnectMax": 30,
-        "serviceTimeout": 10
-    },
-    {
-        "id": "2401841e93bdb44b",
+        "id": "santi-2401841e93bdb44b",
         "type": "ui-group",
         "name": "Rehab Exercises & AI Coach",
-        "page": "16b3f252c3c9782f",
+        "page": "santi-16b3f252c3c9782f",
         "width": 6,
         "height": 5,
         "order": 1,
@@ -113,25 +60,10 @@
         "tab": ""
     },
     {
-        "id": "542f0547fe6e7f6a",
-        "type": "ui-group",
-        "name": "Manual drive",
-        "page": "16b3f252c3c9782f",
-        "width": 6,
-        "height": 2,
-        "order": 2,
-        "showTitle": true,
-        "className": "",
-        "visible": "true",
-        "disabled": "false",
-        "groupType": "default",
-        "tab": ""
-    },
-    {
-        "id": "d9cd761a04ee5710",
+        "id": "santi-d9cd761a04ee5710",
         "type": "ui-group",
         "name": "Exercise Telemetry",
-        "page": "16b3f252c3c9782f",
+        "page": "santi-16b3f252c3c9782f",
         "width": 6,
         "height": 4,
         "order": 3,
@@ -143,10 +75,10 @@
         "tab": ""
     },
     {
-        "id": "robot-camera-group",
+        "id": "santi-robot-camera-group",
         "type": "ui-group",
         "name": "Robot camera",
-        "page": "16b3f252c3c9782f",
+        "page": "santi-16b3f252c3c9782f",
         "width": 6,
         "height": 1,
         "order": 4,
@@ -160,8 +92,8 @@
     {
         "id": "btn-start-follow",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Start PID Follower",
         "label": "Start Auto-Framing PID",
         "order": 1,
@@ -192,15 +124,15 @@
         "y": 100,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-pause-follow",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Pause PID Follower",
         "label": "Pause PID",
         "order": 2,
@@ -231,15 +163,15 @@
         "y": 140,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
-        "id": "59825b1fdfc8a0fd",
+        "id": "santi-59825b1fdfc8a0fd",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Left Elbow",
         "label": "Left Elbow",
         "order": 3,
@@ -270,15 +202,15 @@
         "y": 200,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-right-elbow",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Right Elbow",
         "label": "Right Elbow",
         "order": 4,
@@ -309,15 +241,15 @@
         "y": 240,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-shoulder-raise",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Shoulder Raise",
         "label": "Shoulder Raise",
         "order": 5,
@@ -348,15 +280,15 @@
         "y": 280,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-core-lean",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Seated Core Lean",
         "label": "Core Reach",
         "order": 6,
@@ -387,15 +319,15 @@
         "y": 320,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-suggest-routine",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Suggest Routine AI",
         "label": "Suggest Me a Routine (AI)",
         "order": 7,
@@ -426,15 +358,15 @@
         "y": 360,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
         "id": "btn-more-details",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "More Details AI",
         "label": "Give More Details (AI)",
         "order": 8,
@@ -465,15 +397,15 @@
         "y": 400,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
-        "id": "713444d5e6da2805",
+        "id": "santi-713444d5e6da2805",
         "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "2401841e93bdb44b",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-2401841e93bdb44b",
         "name": "Emergency Stop Exercise",
         "label": "STOP EXERCISE",
         "order": 9,
@@ -504,14 +436,14 @@
         "y": 440,
         "wires": [
             [
-                "0687a04eb3ee1f5b"
+                "santi-0687a04eb3ee1f5b"
             ]
         ]
     },
     {
-        "id": "0687a04eb3ee1f5b",
+        "id": "santi-0687a04eb3ee1f5b",
         "type": "ros2-publish",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Publish selected game",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/selected_game",
@@ -531,10 +463,10 @@
     {
         "id": "sw-mic-toggle",
         "type": "ui-switch",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Voice Mic Active",
         "label": "AI Voice Mic (ON + say 'Turtle ...')",
-        "group": "2401841e93bdb44b",
+        "group": "santi-2401841e93bdb44b",
         "order": 10,
         "width": 6,
         "height": 1,
@@ -558,7 +490,7 @@
     {
         "id": "fn-wrap-bool",
         "type": "function",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Wrap Bool",
         "func": "msg.payload = { data: Boolean(msg.payload) };\nreturn msg;",
         "outputs": 1,
@@ -578,7 +510,7 @@
     {
         "id": "pub-mic-active",
         "type": "ros2-publish",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Publish mic_active",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/mic_active",
@@ -598,7 +530,7 @@
     {
         "id": "6d2e54bcba19f02c",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Joint angle from ROS",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/elbow_angle_degrees",
@@ -620,7 +552,7 @@
     {
         "id": "0931ac2f98ed98fa",
         "type": "function",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Format angle (2 decimals)",
         "func": "const v = Number(msg.payload?.data);\nif (!Number.isFinite(v)) return null;\nmsg.payload = Number(v.toFixed(2));\nreturn msg;",
         "outputs": 1,
@@ -633,16 +565,16 @@
         "y": 560,
         "wires": [
             [
-                "58aa4176c38a277e"
+                "santi-58aa4176c38a277e"
             ]
         ]
     },
     {
-        "id": "58aa4176c38a277e",
+        "id": "santi-58aa4176c38a277e",
         "type": "ui-gauge",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Joint angle",
-        "group": "d9cd761a04ee5710",
+        "group": "santi-d9cd761a04ee5710",
         "order": 1,
         "value": "payload",
         "valueType": "msg",
@@ -673,7 +605,7 @@
     {
         "id": "sub-rep-status",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Rep status",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/rep_status",
@@ -689,7 +621,7 @@
     {
         "id": "chg-rep-status",
         "type": "change",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Extract string",
         "rules": [
             {
@@ -711,8 +643,8 @@
     {
         "id": "txt-rep-status",
         "type": "ui-text",
-        "z": "c3799b409478841a",
-        "group": "d9cd761a04ee5710",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-d9cd761a04ee5710",
         "order": 2,
         "width": 6,
         "height": 1,
@@ -727,7 +659,7 @@
     {
         "id": "sub-coach-msg",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Coach message",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/coach_message",
@@ -743,7 +675,7 @@
     {
         "id": "chg-coach-msg",
         "type": "change",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Extract coach text",
         "rules": [
             {
@@ -765,8 +697,8 @@
     {
         "id": "txt-coach-msg",
         "type": "ui-text",
-        "z": "c3799b409478841a",
-        "group": "d9cd761a04ee5710",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-d9cd761a04ee5710",
         "order": 3,
         "width": 6,
         "height": 1,
@@ -781,7 +713,7 @@
     {
         "id": "sub-coach-warn",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Safety Warning",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/coach_warning",
@@ -797,7 +729,7 @@
     {
         "id": "chg-coach-warn",
         "type": "change",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Extract warning",
         "rules": [
             {
@@ -819,8 +751,8 @@
     {
         "id": "txt-coach-warn",
         "type": "ui-text",
-        "z": "c3799b409478841a",
-        "group": "d9cd761a04ee5710",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-d9cd761a04ee5710",
         "order": 4,
         "width": 6,
         "height": 1,
@@ -833,9 +765,9 @@
         "wires": []
     },
     {
-        "id": "elbow-camera-sub",
+        "id": "santi-elbow-camera-sub",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Robot camera from ROS",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/elbow_preview",
@@ -847,15 +779,27 @@
         "y": 800,
         "wires": [
             [
-                "elbow-show-frame",
-                "elbow-frame-timeout"
+                "santi-elbow-show-frame",
+                "santi-elbow-frame-timeout",
+                "santi-framing-preview-out"
             ]
         ]
     },
     {
-        "id": "elbow-frame-timeout",
+        "id": "santi-framing-preview-out",
+        "type": "link out",
+        "z": "santi-c3799b409478841a",
+        "name": "Share framing camera with Page 1",
+        "mode": "link",
+        "links": ["framing-preview-in"],
+        "x": 385,
+        "y": 740,
+        "wires": []
+    },
+    {
+        "id": "santi-elbow-frame-timeout",
         "type": "trigger",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Robot silent for 5 seconds",
         "op1": "",
         "op2": "",
@@ -868,14 +812,14 @@
         "y": 850,
         "wires": [
             [
-                "elbow-show-frame"
+                "santi-elbow-show-frame"
             ]
         ]
     },
     {
-        "id": "elbow-show-frame",
+        "id": "santi-elbow-show-frame",
         "type": "function",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Decode camera preview",
         "func": "if(msg.payload?.data){\n    msg.payload = JSON.parse(msg.payload.data);\n} else{\n    msg.payload = {status: \"Waiting for robot camera\", image: \"\"};\n}\nreturn msg;",
         "outputs": 1,
@@ -883,15 +827,15 @@
         "y": 800,
         "wires": [
             [
-                "elbow-camera-view"
+                "santi-elbow-camera-view"
             ]
         ]
     },
     {
-        "id": "elbow-camera-view",
+        "id": "santi-elbow-camera-view",
         "type": "ui-template",
-        "z": "c3799b409478841a",
-        "group": "robot-camera-group",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-robot-camera-group",
         "name": "Robot camera",
         "order": 1,
         "width": 6,
@@ -905,7 +849,7 @@
     {
         "id": "sub-user-tx",
         "type": "ros2-subscribe",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "User voice transcript",
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/user_transcript",
@@ -922,7 +866,7 @@
     {
         "id": "chg-user-tx",
         "type": "change",
-        "z": "c3799b409478841a",
+        "z": "santi-c3799b409478841a",
         "name": "Extract user speech",
         "rules": [
             {
@@ -944,8 +888,8 @@
     {
         "id": "txt-user-tx",
         "type": "ui-text",
-        "z": "c3799b409478841a",
-        "group": "robot-camera-group",
+        "z": "santi-c3799b409478841a",
+        "group": "santi-robot-camera-group",
         "order": 2,
         "width": 6,
         "height": 1,
@@ -958,271 +902,56 @@
         "wires": []
     },
     {
-        "id": "spacer-drive-tl",
-        "type": "ui-spacer",
-        "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
-        "order": 1,
-        "width": "2",
-        "height": 1,
-        "className": ""
+        "id": "0dd31811a2ba8309",
+        "type": "ui-base",
+        "name": "TrainerBot",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
     },
     {
-        "id": "35102aa20411b49e",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Forward",
-        "label": "Forward",
-        "order": 2,
-        "width": 2,
-        "height": 1,
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "forward",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 930,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
+        "id": "f321032e95830ca3",
+        "type": "ui-theme",
+        "name": "Default Theme",
+        "colors": {
+            "surface": "#fcfcfd",
+            "primary": "#0d74ce",
+            "bgPage": "#f9f9fb",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d9d9e0"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "4px",
+            "widgetGap": "12px"
+        }
     },
     {
-        "id": "spacer-drive-tr",
-        "type": "ui-spacer",
-        "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
-        "order": 3,
-        "width": "2",
-        "height": 1,
-        "className": ""
-    },
-    {
-        "id": "b310c6c699c01028",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Left",
-        "label": "Left",
-        "order": 4,
-        "width": 2,
-        "height": 1,
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "left",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 1010,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "806aa2b370c09399",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Stop robot",
-        "label": "Stop",
-        "order": 5,
-        "width": 2,
-        "height": 1,
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "stop",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 1090,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "e813c4b5a97556a8",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Right",
-        "label": "Right",
-        "order": 6,
-        "width": 2,
-        "height": 1,
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "right",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 1050,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "spacer-drive-bl",
-        "type": "ui-spacer",
-        "group": "542f0547fe6e7f6a",
-        "name": "spacer",
-        "tooltip": "",
-        "order": 7,
-        "width": "2",
-        "height": 1,
-        "className": ""
-    },
-    {
-        "id": "83eab3b96d437c08",
-        "type": "ui-button",
-        "z": "c3799b409478841a",
-        "group": "542f0547fe6e7f6a",
-        "name": "Reverse",
-        "label": "Reverse",
-        "order": 8,
-        "width": 2,
-        "height": 1,
-        "emulateClick": false,
-        "tooltip": "",
-        "color": "",
-        "bgcolor": "",
-        "className": "",
-        "icon": "",
-        "iconPosition": "left",
-        "payload": "reverse",
-        "payloadType": "str",
-        "topic": "topic",
-        "topicType": "msg",
-        "buttonColor": "",
-        "textColor": "",
-        "iconColor": "",
-        "enableClick": true,
-        "enablePointerdown": false,
-        "pointerdownPayload": "",
-        "pointerdownPayloadType": "str",
-        "enablePointerup": false,
-        "pointerupPayload": "",
-        "pointerupPayloadType": "str",
-        "x": 100,
-        "y": 970,
-        "wires": [
-            [
-                "b911b98705640207"
-            ]
-        ]
-    },
-    {
-        "id": "b911b98705640207",
-        "type": "function",
-        "z": "c3799b409478841a",
-        "name": "Drive velocity",
-        "func": "let forward = 0;\nlet turn = 0;\nswitch(msg.payload) {\n    case \"forward\": forward = 0.10; break;\n    case \"reverse\": forward = -0.10; break;\n    case \"left\":    turn = 0.45; break;\n    case \"right\":   turn = -0.45; break;\n    case \"stop\":    break;\n    default:        return null;\n}\nmsg.payload = { linear: {x: forward, y: 0, z: 0}, angular: {x: 0, y: 0, z: turn} };\nreturn msg;",
-        "outputs": 1,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 280,
-        "y": 1010,
-        "wires": [
-            [
-                "manual-drive-pub"
-            ]
-        ]
-    },
-    {
-        "id": "manual-drive-pub",
-        "type": "ros2-publish",
-        "z": "c3799b409478841a",
-        "name": "Publish manual drive",
-        "connection": "7d9dc504611d3fc2",
-        "topic": "/trainerbot/manual_drive",
-        "rosType": "geometry_msgs/msg/Twist",
-        "validation": "off",
-        "latch": false,
-        "stamp": "off",
-        "qos": "auto",
-        "qosReliability": "reliable",
-        "qosDurability": "volatile",
-        "qosDepth": 10,
-        "allowOverride": false,
-        "x": 480,
-        "y": 1010,
-        "wires": []
+        "id": "7d9dc504611d3fc2",
+        "type": "ros2-connection",
+        "name": "Robot ROS bridge",
+        "host": "127.0.0.1",
+        "port": 9090,
+        "tls": false,
+        "verifyTls": true,
+        "path": "",
+        "url": "",
+        "reconnectMin": 1,
+        "reconnectMax": 30,
+        "serviceTimeout": 10
     }
 ]

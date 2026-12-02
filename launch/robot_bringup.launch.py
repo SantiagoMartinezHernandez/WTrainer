@@ -20,6 +20,7 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
+    bringup_base_arg = DeclareLaunchArgument("bringup_base", default_value="true")
     servo_type_arg = DeclareLaunchArgument("servo_type", default_value="pwm")
     gpio_pin_arg = DeclareLaunchArgument("gpio_pin", default_value="12")
     alsa_mic_arg = DeclareLaunchArgument("alsa_mic", default_value="auto")
@@ -39,7 +40,8 @@ def generate_launch_description():
                 "launch",
                 "robot.launch.py",
             )
-        )
+        ),
+        condition=IfCondition(LaunchConfiguration("bringup_base")),
     )
 
     usb_cam_node = Node(
@@ -106,6 +108,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        bringup_base_arg,
         servo_type_arg,
         gpio_pin_arg,
         alsa_mic_arg,

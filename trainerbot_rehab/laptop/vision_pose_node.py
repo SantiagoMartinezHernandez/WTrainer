@@ -14,18 +14,21 @@ import base64
 import json
 import os
 import time
-import urllib.request
+from pathlib import Path
 
 import cv2
 import mediapipe as mp
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float32, String
 
-from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary
+from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary, framing_observation
+
+
+EXERCISE_APP_MODES = ("pull_up", "dip", "core_reach")
 
 
 class VisionPoseNode(Node):
@@ -43,6 +46,8 @@ class VisionPoseNode(Node):
 
         # State from robot/coach for HUD display
         self.active_exercise_name = "Idle"
+        self.active_exercise_id = None
+        self.active_session_id = None
         self.focus_joints = [11, 13, 15]
         self.follow_enabled = False
         self.target_distance = 1.05
@@ -64,17 +69,18 @@ class VisionPoseNode(Node):
         self.preview_pub = self.create_publisher(String, "/trainerbot/elbow_preview", 10)
         self.landmarks_pub = self.create_publisher(String, "/trainerbot/anonymized_landmarks", 10)
 
-        # Subscriptions (RELIABLE depth=1 matches usb_cam and prevents fragmented JPEG drops)
+        # Read the latest frame from either a reliable or a best-effort camera driver.
         cam_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
-            reliability=ReliabilityPolicy.RELIABLE,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
         )
         self.create_subscription(
             CompressedImage, "/image_raw/compressed", self._image_callback, cam_qos
         )
-        self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, 10)
-        self.create_subscription(Bool, "/trainerbot/follow_enable", self._follow_enable_cb, 10)
+        retained_state = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, retained_state)
+        self.create_subscription(Bool, "/trainerbot/follow_active", self._follow_active_cb, retained_state)
         self.create_subscription(Float32, "/trainerbot/person_distance", self._distance_cb, 10)
         self.create_subscription(Float32, "/trainerbot/camera_tilt", self._tilt_cb, 10)
 
@@ -84,37 +90,17 @@ class VisionPoseNode(Node):
     # MediaPipe Initialization
     # -----------------------------------------------------------------
     def _resolve_model_path(self) -> str | None:
-        param_path = self.get_parameter("model_path").get_parameter_value().string_value
-        if param_path and os.path.exists(param_path):
-            return param_path
-
-        env_path = os.environ.get("POSE_LANDMARKER_MODEL_PATH")
-        if env_path and os.path.exists(env_path):
-            return env_path
-
-        candidates = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "pose_landmarker_lite.task"),
-            os.path.expanduser("~/.cache/mediapipe/pose_landmarker_lite.task"),
-            "/tmp/pose_landmarker_lite.task",
-        ]
-        for path in candidates:
-            if os.path.exists(path):
-                return path
-
-        cache_dir = os.path.expanduser("~/.cache/mediapipe")
-        target_path = os.path.join(cache_dir, "pose_landmarker_lite.task")
-        model_url = (
-            "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-            "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
-        )
-        try:
-            os.makedirs(cache_dir, exist_ok=True)
-            self.get_logger().info(f"Downloading pose_landmarker_lite.task to {target_path}...")
-            urllib.request.urlretrieve(model_url, target_path)
-            if os.path.exists(target_path):
-                return target_path
-        except Exception as exc:
-            self.get_logger().warn(f"Could not download MediaPipe model automatically: {exc}")
+        filename = "pose_landmarker_lite.task"
+        for path in (
+            self.get_parameter("model_path").value,
+            os.getenv("POSE_LANDMARKER_MODEL_PATH"),
+            Path.home() / "trainerbot-elbow" / "models" / filename,
+            Path(__file__).with_name(filename),
+            Path.home() / ".cache" / "mediapipe" / filename,
+            Path("/tmp") / filename,
+        ):
+            if path and Path(path).expanduser().is_file():
+                return str(Path(path).expanduser())
         return None
 
     def _init_mediapipe(self):
@@ -144,8 +130,10 @@ class VisionPoseNode(Node):
             mp_solutions = getattr(mp, "solutions", None)
             if mp_solutions is None:
                 import mediapipe.python.solutions as mp_solutions
-            if hasattr(mp_solutions, "pose"):
+            bundled_model = Path(mp.__file__).parent / "modules/pose_landmark/pose_landmark_full.tflite"
+            if hasattr(mp_solutions, "pose") and bundled_model.is_file():
                 self.pose = mp_solutions.pose.Pose(
+                    model_complexity=1,
                     min_detection_confidence=self.confidence_threshold,
                     min_tracking_confidence=self.confidence_threshold,
                 )
@@ -154,6 +142,8 @@ class VisionPoseNode(Node):
                 return
         except Exception as exc:
             self.get_logger().error(f"MediaPipe initialization failed: {exc}")
+        raise RuntimeError("Set POSE_LANDMARKER_MODEL_PATH to a local .task file or place "
+                           "pose_landmarker_lite.task in ~/trainerbot-elbow/models/.")
 
     # -----------------------------------------------------------------
     # Telemetry & Config Callbacks
@@ -161,16 +151,23 @@ class VisionPoseNode(Node):
     def _exercise_config_cb(self, msg: String):
         try:
             cfg = json.loads(msg.data)
-            self.active_exercise_name = cfg.get("name", "Exercise")
-            joints = cfg.get("focus_joints")
+            self.active_exercise_name = cfg.get("name", "Idle")
+            self.active_exercise_id = cfg.get("id")
+            self.active_session_id = cfg.get("session_id")
+            joints = cfg.get("focus_joints", [11, 13, 15])
             if isinstance(joints, list) and len(joints) == 3:
                 self.focus_joints = [int(j) for j in joints]
             if "framing_distance_m" in cfg:
                 self.target_distance = float(cfg["framing_distance_m"])
-        except Exception:
-            pass
+        except (ValueError, TypeError, AttributeError):
+            return
 
-    def _follow_enable_cb(self, msg: Bool):
+        if self.active_exercise_id in EXERCISE_APP_MODES:
+            self._close_mediapipe()  # Free the pose model while the exercise node uses the camera.
+        elif self.mp_mode is None:
+            self._init_mediapipe()
+
+    def _follow_active_cb(self, msg: Bool):
         self.follow_enabled = bool(msg.data)
 
     def _distance_cb(self, msg: Float32):
@@ -183,9 +180,15 @@ class VisionPoseNode(Node):
     # Image Callback
     # -----------------------------------------------------------------
     def _image_callback(self, msg: CompressedImage):
+        # The exercise app handles the camera stream in these modes.
+        if self.active_exercise_id in EXERCISE_APP_MODES:
+            return
         np_arr = np.frombuffer(msg.data, np.uint8)
-        frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+        frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR) if np_arr.size else None
         if frame is None:
+            lost = String(data=json.dumps({"session_id": self.active_session_id, "detected": False}))
+            self.obs_pub.publish(lost)
+            self.landmarks_pub.publish(lost)
             return
         if not self._logged_first_frame:
             self._logged_first_frame = True
@@ -195,59 +198,38 @@ class VisionPoseNode(Node):
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         landmarks = self._detect_landmarks(rgb_frame)
 
-        detected = False
+        observation = framing_observation(landmarks, self.confidence_threshold, self.active_session_id)
+        self.obs_pub.publish(String(data=json.dumps(observation)))
+        detected = observation["detected"]
+        summary = {"detected": False}
         status_text = "Searching for person..."
 
-        if landmarks and len(landmarks) >= 25:
-            l_sh, r_sh = landmarks[11], landmarks[12]
-            l_vis = getattr(l_sh, "visibility", 1.0) or 1.0
-            r_vis = getattr(r_sh, "visibility", 1.0) or 1.0
+        if detected:
+            if not self._logged_first_person:
+                self._logged_first_person = True
+                self.get_logger().info("Person detected! Streaming target observations to Pi PID.")
+            center = (int(observation["mid_x"] * w), int(observation["mid_y"] * h))
+            cv2.circle(frame, center, 7, (0, 255, 0), -1)
+            summary = build_anonymized_landmark_summary(
+                landmarks, self.focus_joints, min_visibility=self.confidence_threshold
+            )
 
-            if l_vis >= self.confidence_threshold and r_vis >= self.confidence_threshold:
-                detected = True
-                if not self._logged_first_person:
-                    self._logged_first_person = True
-                    self.get_logger().info("Person detected! Streaming target observations to Pi PID.")
-                mid_x = (l_sh.x + r_sh.x) / 2.0
-                mid_y = (l_sh.y + r_sh.y) / 2.0
-                shoulder_w = abs(r_sh.x - l_sh.x)
+        summary["session_id"] = self.active_session_id
+        summary["exercise"] = self.active_exercise_name
+        summary["distance_m"] = round(self.person_distance, 2) if self.person_distance else None
+        self.landmarks_pub.publish(String(data=json.dumps(summary)))
 
-                # Publish lightweight target observation for Pi's local PID controller
-                self.obs_pub.publish(String(data=json.dumps({
-                    "detected": True,
-                    "mid_x": round(float(mid_x), 4),
-                    "mid_y": round(float(mid_y), 4),
-                    "shoulder_width": round(float(shoulder_w), 4),
-                })))
-
-                cv2.circle(frame, (int(mid_x * w), int(mid_y * h)), 7, (0, 255, 0), -1)
-
-                # Publish anonymized joint angles (never raw pixels to Gemini)
-                summary = build_anonymized_landmark_summary(
-                    landmarks, self.focus_joints, min_visibility=self.confidence_threshold
-                )
-                summary["exercise"] = self.active_exercise_name
-                summary["distance_m"] = round(self.person_distance, 2) if self.person_distance else None
-                self.landmarks_pub.publish(String(data=json.dumps(summary)))
-
-                focus_angle = summary.get("focus_angle_deg")
-                if focus_angle is not None:
-                    rounded_angle = round(float(focus_angle), 2)
-                    self.angle_pub.publish(Float32(data=rounded_angle))
-                    status_text = f"{self.active_exercise_name}: {rounded_angle:.2f} deg"
-                else:
-                    status_text = f"Framing user (show joints {self.focus_joints})"
-
-                if summary.get("focus_visible"):
-                    pts = [(int(landmarks[i].x * w), int(landmarks[i].y * h)) for i in self.focus_joints]
-                    cv2.line(frame, pts[0], pts[1], (0, 255, 0), 3)
-                    cv2.line(frame, pts[1], pts[2], (0, 255, 0), 3)
-                    for pt in pts:
-                        cv2.circle(frame, pt, 6, (0, 255, 255), -1)
-
-        if not detected:
-            self.obs_pub.publish(String(data=json.dumps({"detected": False})))
-            self.landmarks_pub.publish(String(data=json.dumps({"detected": False})))
+        focus_angle = summary.get("focus_angle_deg")
+        if focus_angle is not None:
+            self.angle_pub.publish(Float32(data=round(focus_angle, 2)))
+            status_text = f"{self.active_exercise_name}: {focus_angle:.2f} deg"
+            pts = [(int(landmarks[i].x * w), int(landmarks[i].y * h)) for i in self.focus_joints]
+            cv2.line(frame, pts[0], pts[1], (0, 255, 0), 3)
+            cv2.line(frame, pts[1], pts[2], (0, 255, 0), 3)
+            for pt in pts:
+                cv2.circle(frame, pt, 6, (0, 255, 255), -1)
+        elif detected:
+            status_text = f"Framing user (show joints {self.focus_joints})"
 
         # Publish throttled, compact JPEG preview for Node-RED Dashboard
         now = time.monotonic()
@@ -261,6 +243,10 @@ class VisionPoseNode(Node):
             ok, buf = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 50])
             if ok:
                 payload = {
+                    "exercise_id": self.active_exercise_id,
+                    "session_id": self.active_session_id,
+                    "follow_active": self.follow_enabled,
+                    "focus_angle_deg": focus_angle,
                     "status": status_text,
                     "image": base64.b64encode(buf).decode("ascii"),
                 }
@@ -298,7 +284,7 @@ class VisionPoseNode(Node):
         cv2.putText(frame, line1, (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 1)
         cv2.putText(frame, status_text, (10, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (235, 235, 235), 1)
 
-    def destroy_node(self):
+    def _close_mediapipe(self):
         if self.landmarker is not None and hasattr(self.landmarker, "close"):
             try:
                 self.landmarker.close()
@@ -309,6 +295,10 @@ class VisionPoseNode(Node):
                 self.pose.close()
             except Exception:
                 pass
+        self.landmarker = self.pose = self.mp_mode = None
+
+    def destroy_node(self):
+        self._close_mediapipe()
         super().destroy_node()
 
 

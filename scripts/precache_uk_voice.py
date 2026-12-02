@@ -3,15 +3,14 @@
 while connected to home Wi-Fi so the ProFab lab demo runs with zero internet.
 
 Usage:
-  python3 scripts/precache_uk_voice.py              # Cache Google UK MP3 clips only
-  python3 scripts/precache_uk_voice.py --with-vosk  # Also download ~40 MB offline Vosk STT model
+  python3 scripts/precache_uk_voice.py --with-vosk  # Download the optional offline Vosk STT model
 """
 
 import argparse
 import hashlib
 import json
 import os
-import shutil
+import tempfile
 import urllib.request
 import zipfile
 
@@ -32,7 +31,7 @@ def tts_cache_key(text: str, lang: str = "en", tld: str = "co.uk") -> str:
 def collect_phrases(catalog_path: str) -> list[str]:
     phrases = [
         "TrainerBot systems checked and ready. Choose an exercise or ask me to suggest a routine.",
-        "Auto-framing follower activated.",
+        "Auto-framing requested.",
         "Auto-framing follower paused.",
         "Stopped safely. Take a breather whenever you need.",
         "Stopping right away as requested. You are safe.",
@@ -76,7 +75,7 @@ def collect_phrases(catalog_path: str) -> list[str]:
 
 def cache_gtts_phrases(phrases: list[str], cache_dir: str):
     if gTTS is None:
-        print("[ERROR] `gTTS` not installed. Run: pip install --break-system-packages gTTS")
+        print("[ERROR] Install the optional gTTS package in your Python environment first.")
         return 1
     os.makedirs(cache_dir, exist_ok=True)
     saved = 0
@@ -102,25 +101,20 @@ def cache_vosk_model():
         return 0
 
     os.makedirs(vosk_root, exist_ok=True)
-    zip_path = os.path.join(vosk_root, f"{VOSK_FOLDER}.zip")
     print(f"Downloading offline Vosk STT model (~40 MB) from {VOSK_URL}...")
-    urllib.request.urlretrieve(VOSK_URL, zip_path)
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(vosk_root)
-    extracted = os.path.join(vosk_root, VOSK_FOLDER)
-    if os.path.isdir(extracted):
-        if os.path.isdir(model_dir):
-            shutil.rmtree(model_dir)
-        os.rename(extracted, model_dir)
-    if os.path.exists(zip_path):
-        os.remove(zip_path)
+    with tempfile.TemporaryDirectory(dir=vosk_root) as staging:
+        zip_path = os.path.join(staging, "model.zip")
+        urllib.request.urlretrieve(VOSK_URL, zip_path)
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(staging)
+        os.rename(os.path.join(staging, VOSK_FOLDER), model_dir)
     print(f"[OK] Offline Vosk model extracted to {model_dir}.")
     try:
         import vosk  # noqa: F401
         print("[OK] Python `vosk` package is installed.")
     except ImportError:
         print("[INFO] Install Python `vosk` for offline voice commands:")
-        print("       pip install --break-system-packages vosk")
+        print("       python3 -m pip install vosk   # inside your virtual environment")
     return 0
 
 
@@ -134,7 +128,11 @@ def main():
     cache_dir = os.path.expanduser("~/.cache/trainerbot_tts")
 
     phrases = collect_phrases(catalog_path)
-    rc = cache_gtts_phrases(phrases, cache_dir)
+    rc = 0
+    if os.environ.get("TRAINERBOT_ENABLE_ONLINE_TTS") == "1":
+        rc = cache_gtts_phrases(phrases, cache_dir)
+    else:
+        print("Online TTS is disabled. Existing cached clips and local espeak are available.")
     if args.with_vosk:
         rc = max(rc, cache_vosk_model())
     raise SystemExit(rc)

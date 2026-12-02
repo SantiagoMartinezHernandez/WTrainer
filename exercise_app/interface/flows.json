@@ -1,0 +1,1035 @@
+[
+    {
+        "id": "c3799b409478841a",
+        "type": "tab",
+        "label": "Exercises",
+        "disabled": false,
+        "info": "Follow one pull-up on Page 1. Double-click a Function node to read its JavaScript.\n\n1. **Request a set.** Choose pull-ups sends `pull_up` on `/trainerbot/selected_game`. The score widget shows the set once the Pi confirms it.\n2. **Show a frame.** Camera updates from ROS receives `/trainerbot/exercises/preview`. Read picture and angle sends the picture and status to the camera panel and the angle from that same picture to the gauge.\n3. **Record the score.** Exercise session from ROS receives `/trainerbot/exercises/session` at the start, after each rep, and at the end. Read session data passes each record to the score widget. Save session and report writes the JSON and PDF on the laptop when the set finishes.\n\nThe drive pad sends chassis speeds on `/trainerbot/base_drive` while held. Releasing it sends zero speed.",
+        "env": []
+    },
+    {
+        "id": "0dd31811a2ba8309",
+        "type": "ui-base",
+        "name": "TrainerBot",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "f321032e95830ca3",
+        "type": "ui-theme",
+        "name": "Default Theme",
+        "colors": {
+            "surface": "#fcfcfd",
+            "primary": "#0d74ce",
+            "bgPage": "#f9f9fb",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d9d9e0"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "4px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "16b3f252c3c9782f",
+        "type": "ui-page",
+        "name": "Exercises",
+        "ui": "0dd31811a2ba8309",
+        "path": "/page1",
+        "icon": "home",
+        "layout": "grid",
+        "theme": "f321032e95830ca3",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": 0,
+                "cols": 6
+            },
+            {
+                "name": "Tablet",
+                "px": 576,
+                "cols": 6
+            },
+            {
+                "name": "Small Desktop",
+                "px": 768,
+                "cols": 12
+            },
+            {
+                "name": "Desktop",
+                "px": 1024,
+                "cols": 12
+            }
+        ],
+        "tabs": [],
+        "order": 1,
+        "className": "",
+        "visible": "true",
+        "disabled": "false"
+    },
+    {
+        "id": "2401841e93bdb44b",
+        "type": "ui-group",
+        "name": "Choose an exercise",
+        "page": "16b3f252c3c9782f",
+        "width": 6,
+        "height": 4,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default",
+        "tab": ""
+    },
+    {
+        "id": "7d9dc504611d3fc2",
+        "type": "ros2-connection",
+        "name": "Robot ROS bridge",
+        "host": "127.0.0.1",
+        "port": "${TRAINERBOT_ROS_PORT}",
+        "tls": false,
+        "verifyTls": true,
+        "path": "",
+        "url": "",
+        "reconnectMin": 1,
+        "reconnectMax": 30,
+        "serviceTimeout": 10
+    },
+    {
+        "id": "d9cd761a04ee5710",
+        "type": "ui-group",
+        "name": "Exercise results",
+        "page": "16b3f252c3c9782f",
+        "width": "6",
+        "height": 4,
+        "order": 3,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "tab": ""
+    },
+    {
+        "id": "542f0547fe6e7f6a",
+        "type": "ui-group",
+        "name": "Manual drive",
+        "page": "16b3f252c3c9782f",
+        "width": "6",
+        "height": "2",
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default",
+        "tab": ""
+    },
+    {
+        "id": "chassis-drive-pad",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "542f0547fe6e7f6a",
+        "page": "",
+        "ui": "",
+        "name": "Hold to drive",
+        "order": 1,
+        "width": 6,
+        "height": 0,
+        "templateScope": "local",
+        "className": "",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": false,
+        "x": 125,
+        "y": 820,
+        "wires": [
+            [
+                "b911b98705640207"
+            ]
+        ],
+        "format": "<template>\n    <div>\n        <div class=\"drive-pad\">\n            <v-btn v-for=\"direction in directions\" :key=\"direction\"\n                   :style=\"{ gridArea: direction }\" color=\"primary\" variant=\"flat\"\n                   :aria-label=\"direction\" @contextmenu.prevent\n                   @pointerdown.prevent=\"pressPointer($event, direction)\"\n                   @pointerup=\"releasePointer\" @pointercancel=\"releasePointer\"\n                   @lostpointercapture=\"releasePointer\"\n                   @keydown=\"pressKey($event, direction)\" @keyup=\"releaseKey($event, direction)\"\n                   @blur=\"leaveButton(direction)\">{{ direction }}</v-btn>\n            <v-btn style=\"grid-area: stop\" color=\"primary\" variant=\"flat\"\n                   @pointerdown=\"stop\" @click=\"stop\">Stop</v-btn>\n        </div>\n        <p class=\"drive-hint\">Hold to move. Release to stop.</p>\n    </div>\n</template>\n\n<script>\nexport default {\n    data() {\n        return {\n            directions: ['forward', 'left', 'right', 'reverse'],\n            heldBy: null,\n            timer: null\n        }\n    },\n    mounted() {\n        window.addEventListener('blur', this.release)\n        document.addEventListener('visibilitychange', this.pageVisibility)\n        this.$socket.on('disconnect', this.release)\n    },\n    beforeUnmount() {\n        this.release()\n        window.removeEventListener('blur', this.release)\n        document.removeEventListener('visibilitychange', this.pageVisibility)\n        this.$socket.off('disconnect', this.release)\n    },\n    methods: {\n        hold(direction, owner) {\n            if (this.heldBy !== null || !this.$socket.connected || document.hidden) return\n            this.heldBy = owner\n            this.send({ payload: direction })\n            // The Pi stops when these refreshes cease, even if a release is lost.\n            this.timer = setInterval(() => {\n                if (this.$socket.connected && !document.hidden) this.send({ payload: direction })\n                else this.release()\n            }, 150)\n        },\n        release() {\n            if (this.heldBy !== null) this.stop()\n        },\n        stop() {\n            clearInterval(this.timer)\n            this.timer = null\n            this.heldBy = null\n            if (this.$socket.connected) this.send({ payload: 'stop' })\n        },\n        pressPointer(event, direction) {\n            if (!event.isPrimary || event.button !== 0 || this.heldBy !== null) return\n            event.currentTarget.setPointerCapture(event.pointerId)\n            this.hold(direction, event.pointerId)\n        },\n        releasePointer(event) {\n            if (this.heldBy === event.pointerId) this.release()\n        },\n        pressKey(event, direction) {\n            if (event.key !== ' ' && event.key !== 'Enter') return\n            event.preventDefault()\n            if (!event.repeat) this.hold(direction, direction)\n        },\n        releaseKey(event, direction) {\n            if (event.key === ' ' || event.key === 'Enter') this.leaveButton(direction)\n        },\n        leaveButton(direction) {\n            if (this.heldBy === direction) this.release()\n        },\n        pageVisibility() {\n            if (document.hidden) this.release()\n        }\n    }\n}\n</script>\n\n<style>\n.drive-pad {\n    display: grid;\n    grid-template-columns: repeat(3, minmax(0, 1fr));\n    grid-template-areas: \". forward .\" \"left stop right\" \". reverse .\";\n    gap: 12px;\n}\n.drive-pad .v-btn {\n    min-width: 0;\n    height: 48px;\n    text-transform: capitalize;\n    touch-action: none;\n    user-select: none;\n}\n.drive-hint { margin-top: 8px; }\n</style>"
+    },
+    {
+        "id": "robot-camera-group",
+        "type": "ui-group",
+        "name": "Robot camera",
+        "page": "16b3f252c3c9782f",
+        "width": "6",
+        "height": 1,
+        "order": 4,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "58aa4176c38a277e",
+        "type": "ui-gauge",
+        "z": "c3799b409478841a",
+        "name": "Measured angle",
+        "group": "d9cd761a04ee5710",
+        "order": 2,
+        "value": "payload",
+        "valueType": "msg",
+        "width": 6,
+        "height": 4,
+        "gtype": "gauge-half",
+        "gstyle": "needle",
+        "title": "Last measured angle",
+        "alwaysShowTitle": false,
+        "floatingTitlePosition": "top-left",
+        "units": "degrees",
+        "icon": "",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#0d74ce",
+                "text": "",
+                "textType": "label"
+            }
+        ],
+        "min": 0,
+        "max": 180,
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "exercise-angle-empty",
+        "x": 660,
+        "y": 620,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "59825b1fdfc8a0fd",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "2401841e93bdb44b",
+        "name": "Choose pull-ups",
+        "label": "Pull-ups",
+        "order": 1,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Show either arm from shoulder to wrist for the full rep.",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "{\"data\": \"pull_up\"}",
+        "payloadType": "json",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "#0d74ce",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 120,
+        "y": 320,
+        "wires": [
+            [
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
+            ]
+        ]
+    },
+    {
+        "id": "302d62b78e83a649",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "2401841e93bdb44b",
+        "name": "Choose dips",
+        "label": "Dips",
+        "order": 2,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Show either arm from shoulder to wrist for the full rep.",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "{\"data\": \"dip\"}",
+        "payloadType": "json",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "#0d74ce",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 120,
+        "y": 380,
+        "wires": [
+            [
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
+            ]
+        ]
+    },
+    {
+        "id": "choose-forward-lean",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "2401841e93bdb44b",
+        "name": "Choose seated forward lean",
+        "label": "Seated Forward Lean",
+        "order": 3,
+        "width": 6,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Sit sideways so the camera can see your shoulder, hip and knee.",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "{\"data\": \"core_reach\"}",
+        "payloadType": "json",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "#0d74ce",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 120,
+        "y": 440,
+        "wires": [
+            [
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
+            ]
+        ]
+    },
+    {
+        "id": "713444d5e6da2805",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "2401841e93bdb44b",
+        "name": "End exercise session",
+        "label": "End session",
+        "order": 4,
+        "width": 6,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Finish this exercise and save its report.",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "",
+        "iconPosition": "left",
+        "payload": "{\"data\": \"no_game\"}",
+        "payloadType": "json",
+        "topic": "topic",
+        "topicType": "msg",
+        "buttonColor": "#52616b",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 110,
+        "y": 500,
+        "wires": [
+            [
+                "0687a04eb3ee1f5b",
+                "elbow-show-frame"
+            ]
+        ]
+    },
+    {
+        "id": "0687a04eb3ee1f5b",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Publish selected exercise",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/selected_game",
+        "rosType": "std_msgs/msg/String",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 360,
+        "y": 380,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "elbow-camera-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Camera updates from ROS",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/exercises/preview",
+        "rosType": "std_msgs/msg/String",
+        "throttle": 0,
+        "queue": 1,
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "compression": "none",
+        "buffers": false,
+        "x": 160,
+        "y": 600,
+        "wires": [
+            [
+                "elbow-show-frame"
+            ]
+        ]
+    },
+    {
+        "id": "framing-preview-in",
+        "type": "link in",
+        "z": "c3799b409478841a",
+        "name": "Santi's framing camera",
+        "links": ["santi-framing-preview-out"],
+        "x": 205,
+        "y": 640,
+        "wires": [["elbow-show-frame"]]
+    },
+    {
+        "id": "elbow-frame-timeout",
+        "type": "trigger",
+        "z": "c3799b409478841a",
+        "name": "No camera update for 5 s",
+        "op1": "",
+        "op2": "{\"status\":\"No camera update for 5 seconds.\"}",
+        "op1type": "nul",
+        "op2type": "json",
+        "duration": "5",
+        "extend": true,
+        "units": "s",
+        "bytopic": "all",
+        "topic": "topic",
+        "outputs": 1,
+        "x": 420,
+        "y": 660,
+        "wires": [
+            [
+                "elbow-camera-view"
+            ]
+        ]
+    },
+    {
+        "id": "elbow-show-frame",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Read picture and angle",
+        "func": "// Show that we requested the camera while we wait for the Pi to confirm the set.\nconst choice = msg.payload.data;\nif ([\"pull_up\", \"dip\", \"core_reach\", \"no_game\"].includes(choice)) {\n    context.set(\"showingFollower\", false);\n    context.set(\"waitingForSet\", choice !== \"no_game\");\n    if (choice === \"no_game\") {\n        return [{ payload: { status: \"Choose an exercise to see your set.\" }, reset: true }, null];\n    }\n    return [{ payload: { status: \"Waiting for the robot camera.\" } }, null];\n}\n\n// A camera update is JSON inside a ROS String. Set changes supply a plain frame.\nconst frame = msg.resetAngle ? msg.payload : JSON.parse(msg.payload.data);\nconst current = flow.get(\"exerciseOnScreen\");\n// Santi's preview already has the framing grid and shoulder marker.\nif (msg.topic === \"/trainerbot/elbow_preview\") {\n    if (frame.exercise_id || context.get(\"waitingForSet\") || (current && !current.finished)) return null;\n    if (frame.follow_active && frame.image) {\n        context.set(\"showingFollower\", true);\n        return [{ payload: { image: frame.image, status: \"Auto Framing · \" + frame.status } }, null];\n    }\n    if (!context.get(\"showingFollower\")) return null;\n    context.set(\"showingFollower\", false);\n    return [{ payload: { status: \"Auto Framing paused.\" }, reset: true }, null];\n}\nif (msg.resetAngle) context.set(\"showingFollower\", false);\n// Pictures can arrive after the final score or after the next set has started.\nif (frame.exercise_id && current && (current.finished || frame.exercise_id !== current.exercise ||\n        (frame.session_id && frame.session_id !== current.id))) return null;\nif (!frame.exercise_id && !msg.resetAngle && (context.get(\"showingFollower\") || context.get(\"waitingForSet\") || (current && !current.finished)) &&\n        frame.status === \"Choose an exercise to see your set.\") return null;\n\nif (frame.exercise_id && context.get(\"waitingForSet\")) context.set(\"waitingForSet\", false);\nconst picture = { payload: frame };\nif (!frame.exercise_id) picture.reset = true;  // Cancel the camera timeout when idle.\nlet gauge = null;\nif (msg.resetAngle) {\n    gauge = { payload: 0, class: \"exercise-angle-empty\" };\n    context.set(\"hasAngle\", false);\n} else if (Number.isFinite(frame.angle_degrees)) {\n    gauge = { payload: Math.round(frame.angle_degrees) };\n    if (!context.get(\"hasAngle\")) {\n        gauge.class = \"exercise-angle-live\";\n        context.set(\"hasAngle\", true);\n    }\n}\nreturn [picture, gauge];",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 560,
+        "wires": [
+            [
+                "elbow-camera-view",
+                "elbow-frame-timeout"
+            ],
+            [
+                "58aa4176c38a277e"
+            ]
+        ],
+        "outputLabels": [
+            "Picture and status",
+            "Measured angle"
+        ]
+    },
+    {
+        "id": "elbow-camera-view",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "robot-camera-group",
+        "page": "",
+        "ui": "",
+        "name": "Show camera and status",
+        "order": 1,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <div>\n        <!-- Reserve the picture's space while waiting for the first JPEG. -->\n        <div style=\"aspect-ratio: 4/3; background: #20252b\">\n            <!-- The browser can display the JPEG bytes directly from the ROS message. -->\n            <img v-if=\"msg?.payload?.image\"\n                 :src=\"'data:image/jpeg;base64,' + msg.payload.image\"\n                 style=\"display: block; width: 100%; height: 100%; object-fit: contain\"\n                 alt=\"Robot camera with exercise tracking\">\n        </div>\n\n        <p role=\"status\">{{ msg?.payload?.status || 'Waiting for the robot.' }}</p>\n    </div>\n</template>",
+        "noerr": 0,
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 660,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "b638ec1d46f49b11",
+        "type": "debug",
+        "z": "c3799b409478841a",
+        "name": "Inspect drive speeds",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 530,
+        "y": 800,
+        "wires": []
+    },
+    {
+        "id": "b911b98705640207",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Set drive speeds",
+        "func": "let forward = 0;\nlet turn = 0;\nswitch(msg.payload) {\n    case \"forward\": forward = 0.10; break;\n    case \"reverse\": forward = -0.10; break;\n    case \"left\":    turn = 0.45; break;\n    case \"right\":   turn = -0.45; break;\n    case \"stop\":    break;\n    default:        return null;\n}\nmsg.payload = { linear: {x: forward, y: 0, z: 0}, angular: {x: 0, y: 0, z: turn} };\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 290,
+        "y": 820,
+        "wires": [
+            [
+                "b638ec1d46f49b11",
+                "manual-drive-pub"
+            ]
+        ]
+    },
+    {
+        "id": "manual-drive-pub",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Publish manual drive",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/base_drive",
+        "rosType": "geometry_msgs/msg/Twist",
+        "validation": "off",
+        "latch": false,
+        "stamp": "off",
+        "qos": "custom",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 1,
+        "allowOverride": false,
+        "x": 530,
+        "y": 840,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "exercise-session-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Exercise session from ROS",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/exercises/session",
+        "rosType": "std_msgs/msg/String",
+        "throttle": 0,
+        "queue": 0,
+        "qos": "custom",
+        "qosReliability": "reliable",
+        "qosDurability": "transient_local",
+        "qosDepth": 10,
+        "compression": "none",
+        "buffers": false,
+        "x": 160,
+        "y": 1040,
+        "wires": [
+            [
+                "exercise-decode-session"
+            ]
+        ]
+    },
+    {
+        "id": "exercise-decode-session",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Read session data",
+        "func": "// ROS can replay recent scores after a reconnect. Only progress the set on screen.\n// These two fields order live updates. Reports keep the exercise data alone.\nconst { node_run_id: run, set_number: number, ...set } = JSON.parse(msg.payload.data);\nconst current = flow.get(\"exerciseOnScreen\");\nconst newSet = !current || current.id !== set.session_id;\nconst finished = set.status === \"finished\";\nconst startTime = Date.parse(set.started_at);\nmsg.payload = set;\nif (newSet) {\n    // Remember more IDs than the ten records retained by ROS.\n    const recent = context.get(\"recentSets\") || [];\n    const runs = context.get(\"nodeRuns\") || [];\n    const hasSequence = typeof run === \"string\" && Number.isInteger(number);\n    // A Pi can boot with yesterday's date. Its set number still increases.\n    const older = hasSequence\n        ? runs.indexOf(run) > 0 || (current?.run === run && number <= current.number)\n        : finished && current && startTime < current.startTime;  // Older robot versions.\n    if (recent.includes(set.session_id) || older) {\n        return [null, finished ? msg : null, null];\n    }\n    if (hasSequence && !runs.includes(run)) context.set(\"nodeRuns\", [run, ...runs].slice(0, 12));\n    context.set(\"recentSets\", [set.session_id, ...recent].slice(0, 12));\n} else if (current.finished || (!finished && set.rep_count <= current.reps)) {\n    // A replayed finish may still need its PDF if a previous save failed.\n    return finished ? [null, msg, null] : null;\n}\nflow.set(\"exerciseOnScreen\", { id: set.session_id, exercise: set.exercise, startTime, run, number, finished, reps: set.rep_count });\n\n// At either end of a set, clear its old picture and angle.\nlet reset = null;\nif (newSet || finished) {\n    const frame = finished ? { status: \"Choose an exercise to see your set.\" }\n        : { exercise_id: set.exercise, session_id: set.session_id, status: \"Waiting for the robot camera.\" };\n    reset = { resetAngle: true, payload: frame };\n}\nreturn [msg, msg, reset];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 1040,
+        "wires": [
+            [
+                "exercise-score-widget"
+            ],
+            [
+                "exercise-save-session"
+            ],
+            [
+                "elbow-show-frame"
+            ]
+        ],
+        "outputLabels": [
+            "Score",
+            "Report",
+            "Reset camera and angle"
+        ]
+    },
+    {
+        "id": "exercise-score-widget",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "d9cd761a04ee5710",
+        "page": "",
+        "ui": "",
+        "name": "Exercise score",
+        "order": 1,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <section v-if=\"msg?.payload\" aria-live=\"polite\">\n        <p>\n            <strong>{{ msg.payload.exercise_name }}</strong>\n            · {{ msg.payload.status === 'active' ? 'In progress' : 'Finished' }}\n        </p>\n        <!-- rep_count comes from the Pi. Each update replaces the displayed score. -->\n        <p>\n            <strong style=\"font-size: 1.7em\">{{ msg.payload.rep_count }}</strong>\n            {{ msg.payload.rep_count === 1 ? 'rep' : 'reps' }}\n        </p>\n        <p v-if=\"msg.payload.status === 'active' && msg.payload.exercise === 'core_reach' && msg.payload.counting_rule?.upright_hip_degrees != null\">\n            Start with a hip angle of {{ msg.payload.counting_rule.upright_hip_degrees }}° or more,\n            lean to {{ msg.payload.counting_rule.flexed_hip_degrees }}° or less, then return to {{ msg.payload.counting_rule.upright_hip_degrees }}° or more.\n        </p>\n        <p v-else-if=\"msg.payload.status === 'active' && msg.payload.exercise === 'core_reach' && msg.payload.counting_rule?.lean_degrees != null\">\n            One rep: lean forward at least {{ msg.payload.counting_rule.lean_degrees }}° from your start\n            and return to within {{ msg.payload.counting_rule.return_degrees }}°.\n        </p>\n        <p v-else-if=\"msg.payload.status === 'active' && msg.payload.counting_rule\">\n            One rep: {{ msg.payload.counting_rule.extended_degrees }}° or more\n            → {{ msg.payload.counting_rule.bent_degrees }}° or less\n            → back to {{ msg.payload.counting_rule.extended_degrees }}° or more.\n        </p>\n        <p v-if=\"msg.payload.status === 'finished'\">\n            Session time: {{ msg.payload.elapsed_seconds.toFixed(1) }} s\n        </p>\n    </section>\n    <p v-else>Your rep count will appear here when your set starts.</p>\n</template>\n<style>\n/* Keep the dial's space while it has no reading. Show a dash instead of a false zero. */\n.exercise-angle-empty:not(.exercise-angle-live) .nrdb-ui-gauge-value > *,\n.exercise-angle-empty:not(.exercise-angle-live) #needle,\n.exercise-angle-empty:not(.exercise-angle-live) #arc { visibility: hidden; }\n.exercise-angle-empty:not(.exercise-angle-live) .nrdb-ui-gauge-value::after {\n    content: \"—\"; position: absolute; inset-inline: 0; top: 45%;\n    text-align: center; font-size: 2rem; color: #69737b;\n}\n</style>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "x": 650,
+        "y": 1000,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "exercise-save-session",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Save session and report",
+        "func": "const set = msg.payload;\nif (set.status !== \"finished\") return { payload: \"\" };\nif (context.get(\"savedSession\") === set.session_id) return null;\n\nlet notice;\ntry {\n    await global.get(\"saveExerciseSession\")(set);\n    context.set(\"savedSession\", set.session_id);\n    notice = \"PDF saved in outputs/reports.\";\n} catch (error) {\n    node.error(error, msg);\n    notice = \"Could not save the PDF.\";\n}\n// A slow disk or a replay can finish an older report during a new set.\nif (flow.get(\"exerciseOnScreen\")?.id !== set.session_id) return null;\nreturn { payload: notice };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 650,
+        "y": 1080,
+        "wires": [
+            [
+                "exercise-save-notice"
+            ]
+        ]
+    },
+    {
+        "id": "exercise-save-notice",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "d9cd761a04ee5710",
+        "page": "",
+        "ui": "",
+        "name": "Report status",
+        "order": 3,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <p v-if=\"msg?.payload\" role=\"status\" style=\"overflow-wrap: anywhere\">{{ msg.payload }}</p>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "x": 880,
+        "y": 1080,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "exercise-guide-panel",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "2401841e93bdb44b",
+        "page": "",
+        "ui": "",
+        "name": "Exercise instructions",
+        "order": 5,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <p>For <strong>Seated Forward Lean</strong>, sit sideways with your shoulder, hip and knee in view.</p>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "x": 140,
+        "y": 260,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "other-functionalities",
+        "type": "ui-group",
+        "name": "Advanced Functionalities",
+        "page": "16b3f252c3c9782f",
+        "width": 12,
+        "height": 1,
+        "order": 5,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "other-start-framing",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Start Auto Framing",
+        "label": "Start Auto Framing",
+        "order": 1,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Start automatic tracking. The robot can turn or move.",
+        "icon": "",
+        "payload": "{\"data\":\"start_follower\"}",
+        "payloadType": "json",
+        "buttonColor": "#1b7654",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1190,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-pause-framing",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Pause Auto Framing",
+        "label": "Pause Auto Framing",
+        "order": 2,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Pause automatic tracking.",
+        "icon": "",
+        "payload": "{\"data\":\"stop_follower\"}",
+        "payloadType": "json",
+        "buttonColor": "#52616b",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1240,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-routine",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Suggest me a routine (AI)",
+        "label": "Suggest me a routine (AI)",
+        "order": 3,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Ask the coach for a routine.",
+        "icon": "",
+        "payload": "{\"data\":\"suggest_routine\"}",
+        "payloadType": "json",
+        "buttonColor": "#654898",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1290,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-details",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Give more details (AI)",
+        "label": "Give more details (AI)",
+        "order": 4,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Ask about the current exercise.",
+        "icon": "",
+        "payload": "{\"data\":\"more_details\"}",
+        "payloadType": "json",
+        "buttonColor": "#654898",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 170,
+        "y": 1340,
+        "wires": [
+            [
+                "other-coach-command"
+            ]
+        ]
+    },
+    {
+        "id": "other-coach-command",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Send to Santi’s coach",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/selected_game",
+        "rosType": "std_msgs/msg/String",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 475,
+        "y": 1260,
+        "wires": []
+    },
+    {
+        "id": "other-mic-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Microphone switch updates",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/mic_active",
+        "rosType": "std_msgs/msg/Bool",
+        "x": 150,
+        "y": 1430,
+        "wires": [
+            [
+                "other-read-mic"
+            ]
+        ]
+    },
+    {
+        "id": "other-read-mic",
+        "type": "change",
+        "z": "c3799b409478841a",
+        "name": "Read microphone switch",
+        "rules": [
+            {
+                "t": "set",
+                "p": "payload",
+                "pt": "msg",
+                "to": "payload.data",
+                "tot": "msg"
+            }
+        ],
+        "x": 395,
+        "y": 1430,
+        "wires": [
+            [
+                "other-voice"
+            ]
+        ]
+    },
+    {
+        "id": "other-voice",
+        "type": "ui-switch",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Toggle voice",
+        "label": "Toggle voice",
+        "order": 5,
+        "width": 3,
+        "height": 1,
+        "passthru": false,
+        "decouple": false,
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "x": 610,
+        "y": 1430,
+        "wires": [
+            [
+                "other-wrap-mic"
+            ]
+        ]
+    },
+    {
+        "id": "other-wrap-mic",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Build microphone command",
+        "func": "// The switch sends a boolean. ROS expects it in the data field.\nmsg.payload = { data: msg.payload };\nreturn msg;",
+        "outputs": 1,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 825,
+        "y": 1430,
+        "wires": [
+            [
+                "other-mic-pub"
+            ]
+        ]
+    },
+    {
+        "id": "other-mic-pub",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Set robot microphone",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/mic_active",
+        "rosType": "std_msgs/msg/Bool",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 1060,
+        "y": 1430,
+        "wires": []
+    },
+    {
+        "id": "other-ai-voice",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "AI Voice (not connected)",
+        "order": 6,
+        "width": 3,
+        "height": 1,
+        "format": "<template>\n    <div style=\"display: flex; align-items: center; justify-content: space-between; height: 100%; gap: 8px\">\n        <label for=\"coach-ai-voice\">AI Voice <small>(not connected)</small></label>\n        <v-switch id=\"coach-ai-voice\" style=\"flex: 0 0 auto\" density=\"compact\"\n                  :model-value=\"false\" hide-details disabled />\n    </div>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": false,
+        "templateScope": "local",
+        "x": 175,
+        "y": 1490,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "other-coach-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Replies from Santi’s coach",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/coach_message",
+        "rosType": "std_msgs/msg/String",
+        "x": 160,
+        "y": 1550,
+        "wires": [
+            [
+                "other-response"
+            ]
+        ]
+    },
+    {
+        "id": "other-response",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "other-functionalities",
+        "name": "Coach response",
+        "order": 7,
+        "width": 6,
+        "height": 0,
+        "format": "<template>\n    <div>\n        <strong>Coach response</strong>\n        <p role=\"status\" style=\"min-height: 3em; white-space: pre-wrap; overflow-wrap: anywhere\">{{ msg?.payload?.data || 'Waiting for a coach response.' }}</p>\n    </div>\n</template>",
+        "storeOutMessages": false,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "x": 405,
+        "y": 1550,
+        "wires": [
+            []
+        ],
+        "className": "coach-reply"
+    },
+    {
+        "id": "exercise-page-layout",
+        "type": "ui-template",
+        "z": "c3799b409478841a",
+        "group": "",
+        "page": "16b3f252c3c9782f",
+        "ui": "",
+        "name": "Exercise page layout",
+        "order": 0,
+        "width": 0,
+        "height": 0,
+        "format": "/* Fill each grid cell with its card so both borders end on the same line. */\n.nrdb-ui-group > .v-card {\n    height: 100%;\n}\n\n.coach-reply {\n    padding: 12px 16px;\n    border: 1px solid var(--group-outline, #d9d9e0);\n    border-radius: 4px;\n}\n\n/* Reserve the right half for the reply. The six controls fill the left half. */\n@media (min-width: 768px) {\n    .nrdb-ui-widget.coach-reply {\n        grid-column: 7 / span 6 !important;\n        grid-row: 1 / span 3 !important;\n    }\n}\n\n/* Allow long button labels to wrap inside two equal-width buttons. */\n@media (max-width: 575px) {\n    .nrdb-ui-button .v-btn {\n        padding-inline: 6px;\n    }\n    .nrdb-ui-button .v-btn__content {\n        white-space: normal;\n        line-height: 1.2;\n    }\n}",
+        "templateScope": "page:style",
+        "x": 165,
+        "y": 1610,
+        "wires": [
+            []
+        ]
+    }
+]

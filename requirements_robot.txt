@@ -1,2 +1,3 @@
+# Hardware side of Santi's split mode. The all-on-Pi launch also runs perception.
 numpy>=1.24.0
 gTTS>=2.5.0

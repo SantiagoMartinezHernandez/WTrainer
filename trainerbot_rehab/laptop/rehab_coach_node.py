@@ -10,14 +10,22 @@ routine suggestions (using only anonymized metrics) to Gemini Live API.
 import collections
 import json
 import os
+import signal
 import statistics
 import time
+from uuid import uuid4
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Bool, String
+
+# The exercise app scores and reports these three modes. Only the side-view
+# forward lean uses a fixed side-on camera to measure the angle at the hip.
+PAGE_ONE_EXERCISES = {"pull_up": "Pull-ups", "dip": "Dips", "core_reach": "Seated Forward Lean"}
 
 
 def _load_catalog() -> dict[str, dict]:
@@ -46,6 +54,18 @@ class RehabCoachNode(Node):
         super().__init__("rehab_coach_node")
 
         self.catalog = _load_catalog()
+        for exercise_id, name in PAGE_ONE_EXERCISES.items():
+            self.catalog[exercise_id] = {
+                "id": exercise_id, "name": name, "focus_joints": [11, 13, 15],
+                "framing_distance_m": 1.40,  # Same camera distance as the guided elbow exercises.
+                "goal": f"Record a rep when one visible elbow straightens, bends and straightens again during {name.lower()}.",
+                "cues": {"start": f"{name} started. Keep one arm in view from shoulder to wrist."},
+            }
+        self.catalog["core_reach"].update(
+            focus_joints=[11, 23, 25],
+            goal="Measure the angle at the hip during a seated forward lean and return.",
+            cues={"start": "Seated Forward Lean started. Sit sideways with your shoulder, hip and knee in view."},
+        )
         self.alias_map = {
             ex["legacy_alias"]: ex_id
             for ex_id, ex in self.catalog.items()
@@ -54,6 +74,7 @@ class RehabCoachNode(Node):
 
         # State
         self.active_exercise: dict | None = None
+        self.active_session_id = None
         self.rep_count = 0
         self.rep_phase = "REST"  # REST -> FLEXED -> REST
         self.rep_start_time = 0.0
@@ -65,7 +86,8 @@ class RehabCoachNode(Node):
         self._violation_since: dict[str, float] = {}
 
         # Publishers
-        self.active_ex_pub = self.create_publisher(String, "/trainerbot/active_exercise", 10)
+        retained_state = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.active_ex_pub = self.create_publisher(String, "/trainerbot/active_exercise", retained_state)
         self.follow_pub = self.create_publisher(Bool, "/trainerbot/follow_enable", 10)
         self.sound_pub = self.create_publisher(String, "/trainerbot/play_sound", 10)
         self.tts_pub = self.create_publisher(String, "/trainerbot/tts_text", 10)
@@ -88,9 +110,10 @@ class RehabCoachNode(Node):
         self.create_subscription(String, "/trainerbot/voice_command", self._on_voice_command, 10)
         self.create_subscription(Bool, "/trainerbot/robot_ready", self._on_robot_ready, 10)
         self.create_subscription(Bool, "/trainerbot/gemini_online", self._on_gemini_online, online_qos)
+        self.active_ex_pub.publish(String(data="{}"))
 
         # Startup fallback timer so Node-RED and Pi servo self-test finish before welcome text
-        self.create_timer(10.0, self._startup_fallback_timer)
+        self._welcome_timer = self.create_timer(10.0, self._startup_fallback_timer)
         self.get_logger().info(f"rehab_coach_node ready with {len(self.catalog)} catalog exercises.")
 
     # -----------------------------------------------------------------
@@ -104,18 +127,23 @@ class RehabCoachNode(Node):
             self._announce_ready()
 
     def _startup_fallback_timer(self):
+        self._welcome_timer.cancel()
         if not self._startup_announced:
-            self._announce_ready()
+            self._speak_and_display("Exercise coach is running. Waiting for the robot controller.")
 
     def _announce_ready(self):
         self._startup_announced = True
         self.sound_pub.publish(String(data="victory"))
-        welcome = "TrainerBot systems checked and ready. Choose an exercise or ask me to suggest a routine."
+        welcome = "The robot controller reports ready. Choose an exercise or ask me to suggest a routine."
         self._speak_and_display(welcome, use_local_tts=True)
 
     # -----------------------------------------------------------------
     # GUI & Voice Selection Handlers
     # -----------------------------------------------------------------
+    @property
+    def stationary_exercise(self):
+        return (self.active_exercise or {}).get("id") == "core_reach"
+
     def _on_selected_game(self, msg: String):
         cmd = msg.data.strip()
         if not cmd:
@@ -123,11 +151,14 @@ class RehabCoachNode(Node):
         self.get_logger().info(f"GUI command received on /trainerbot/selected_game: {cmd}")
 
         if cmd in ("no_game", "stop", "stop_game"):
-            self._stop_exercise("Stopped safely. Take a breather whenever you need.")
+            self._stop_exercise("Exercise stopped. Take a breather whenever you need.")
             return
         if cmd == "start_follower":
+            if self.stationary_exercise:
+                self._speak_and_display("End the stationary exercise before starting the follower.")
+                return
             self.follow_pub.publish(Bool(data=True))
-            self._speak_and_display("Auto-framing follower activated.", use_local_tts=True)
+            self._speak_and_display("Auto-framing requested.", use_local_tts=True)
             return
         if cmd == "stop_follower":
             self.follow_pub.publish(Bool(data=False))
@@ -161,12 +192,12 @@ class RehabCoachNode(Node):
         cmd = msg.data.strip().lower()
         self.get_logger().info(f"Voice command received: {cmd}")
         if cmd == "stop":
-            self._stop_exercise("Stopping right away as requested. You are safe.")
+            self._stop_exercise("Exercise stopped.")
         elif cmd == "start":
             if self.active_exercise is None and self.catalog:
                 first_ex = next(iter(self.catalog.values()))
                 self._start_exercise(first_ex)
-            else:
+            elif not self.stationary_exercise:
                 self.follow_pub.publish(Bool(data=True))
         elif cmd == "more_details":
             self._ask_gemini_more_details()
@@ -181,33 +212,49 @@ class RehabCoachNode(Node):
     # Exercise Lifecycle
     # -----------------------------------------------------------------
     def _start_exercise(self, exercise: dict):
+        exercise_id = exercise.get("id") or "custom"
+        if self.active_exercise == exercise:
+            return  # Repeating a button or voice command keeps the same session.
         self.active_exercise = exercise
+        self.active_session_id = str(uuid4())
+        self.latest_summary = {"detected": False}
+        stationary = self.stationary_exercise
         self.rep_count = 0
         self.rep_phase = "REST"
-        self.rep_start_time = time.monotonic()
         self._angle_window.clear()
         self._violation_since.clear()
 
-        # Configure PID follower framing for this exercise and enable tracking
+        # The same selection controls the camera overlay, motion mode and report.
         self.active_ex_pub.publish(String(data=json.dumps({
+            "id": exercise_id,
+            "session_id": self.active_session_id,
+            "stationary": stationary,
             "name": exercise.get("name", "Exercise"),
             "focus_joints": exercise.get("focus_joints", [11, 13, 15]),
             "framing_distance_m": exercise.get("framing_distance_m", 1.05),
             "framing_tilt_offset_deg": exercise.get("framing_tilt_offset_deg", 0.0),
         })))
-        self.follow_pub.publish(Bool(data=True))
-
-        target_reps = exercise.get("target_reps", 5)
-        self.rep_status_pub.publish(String(data=f"0 / {target_reps} reps"))
-        self.warning_pub.publish(String(data="Form check: Ready"))
+        self.follow_pub.publish(Bool(data=not stationary))
+        if exercise_id in PAGE_ONE_EXERCISES:
+            self.rep_status_pub.publish(String(data="No guided exercise in progress"))
+        else:
+            target_reps = exercise.get("target_reps", 5)
+            self.rep_status_pub.publish(String(data=f"0 / {target_reps} reps"))
+        self.warning_pub.publish(String(data="Ready" if exercise_id in PAGE_ONE_EXERCISES else "Form check: Ready"))
 
         start_cue = exercise.get("cues", {}).get(
             "start", f"Starting {exercise.get('name', 'exercise')}. Move slowly and comfortably."
         )
         self._speak_and_display(start_cue, use_local_tts=True)
 
-    def _stop_exercise(self, message: str):
+    def _finish_session(self, end_reason=None):
         self.active_exercise = None
+        self.active_session_id = None
+        selection = {"end_reason": end_reason} if end_reason else {}
+        self.active_ex_pub.publish(String(data=json.dumps(selection)))
+
+    def _stop_exercise(self, message: str):
+        self._finish_session()
         self.rep_phase = "REST"
         self.follow_pub.publish(Bool(data=False))
         self.interrupt_pub.publish(Bool(data=True))
@@ -285,7 +332,14 @@ class RehabCoachNode(Node):
             return
         self.latest_summary = summary
 
-        if self.active_exercise is None or not summary.get("detected"):
+        if self.active_exercise is None or summary.get("session_id") != self.active_session_id:
+            return  # Frames from the previous selection may still be in flight.
+        if self.active_exercise.get("id") in PAGE_ONE_EXERCISES:
+            return  # The exercise node processes the camera for this mode.
+        if not summary.get("detected") or not summary.get("focus_visible"):
+            self.rep_phase = "REST"
+            self._angle_window.clear()
+            self._violation_since.clear()
             return
 
         # 1. Biomechanical & Posture Checks ALWAYS come before rep counting
@@ -327,7 +381,11 @@ class RehabCoachNode(Node):
                 self._speak_and_display(cues.get("flexed", "Great reach! Return slowly."), use_local_tts=False)
 
         elif self.rep_phase == "FLEXED":
-            returned_rest = (angle >= rest_angle - 15.0) if flexion_is_smaller else (angle <= rest_angle + 15.0)
+            # Cap the tolerance for short movements so holding the target cannot count a return.
+            if flexion_is_smaller:
+                returned_rest = angle >= max(rest_angle - 15, (rest_angle + t_max) / 2)
+            else:
+                returned_rest = angle <= min(rest_angle + 15, (rest_angle + t_min) / 2)
             if returned_rest:
                 elapsed = now - self.rep_start_time
                 if elapsed < min_rep_s:
@@ -345,7 +403,7 @@ class RehabCoachNode(Node):
                         self.sound_pub.publish(String(data="victory"))
                         done_msg = cues.get("completed", "Exercise complete! Great work.")
                         self._speak_and_display(done_msg, use_local_tts=True)
-                        self.active_exercise = None
+                        self._finish_session()
                     else:
                         self.sound_pub.publish(String(data="rep_complete"))
                         self._speak_and_display(
@@ -382,10 +440,9 @@ class RehabCoachNode(Node):
 
         ex_context = "None selected"
         if self.active_exercise:
-            ex_context = (
-                f"{self.active_exercise['name']} — Goal: {self.active_exercise.get('goal')}. "
-                f"Target angle: {self.active_exercise.get('target_angle_min')}-{self.active_exercise.get('target_angle_max')} deg."
-            )
+            ex_context = f"{self.active_exercise['name']} - {self.active_exercise.get('goal', '')}. "
+            if self.active_exercise.get("id") not in PAGE_ONE_EXERCISES:
+                ex_context += f"Target angle: {self.active_exercise.get('target_angle_min')}-{self.active_exercise.get('target_angle_max')} deg."
         prompt = (
             f"The user asked for more details. Current exercise: {ex_context}. "
             f"Latest anonymized posture metrics: {json.dumps(self.latest_summary)}. "
@@ -405,7 +462,7 @@ class RehabCoachNode(Node):
 
         brief_catalog = [
             {"id": ex["id"], "name": ex["name"], "goal": ex["goal"], "target_reps": ex["target_reps"]}
-            for ex in self.catalog.values()
+            for ex in self.catalog.values() if "target_reps" in ex
         ]
         prompt = (
             "The user clicked 'Suggest me a routine'. Using ONLY the following pre-built safe "
@@ -425,13 +482,20 @@ class RehabCoachNode(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     node = RehabCoachNode()
     try:
-        rclpy.spin(node)
+        # Let Python handle Ctrl+C promptly even when no ROS messages are arriving.
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.2)
     except KeyboardInterrupt:
         pass
     finally:
+        if rclpy.ok() and node.active_exercise is not None:
+            node.follow_pub.publish(Bool(data=False))
+            node._finish_session("shutdown")
+            node.active_ex_pub.wait_for_all_acked(Duration(seconds=1))
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

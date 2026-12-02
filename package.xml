@@ -12,6 +12,14 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
 
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>turtlebot3_bringup</exec_depend>
+  <exec_depend>usb_cam</exec_depend>
+  <exec_depend>compressed_image_transport</exec_depend>
+  <exec_depend>rosbridge_server</exec_depend>
+  <exec_depend>rosapi</exec_depend>
+
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
   <test_depend>ament_pep257</test_depend>

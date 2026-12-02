@@ -53,6 +53,26 @@ def _landmark_vis(lm) -> float:
     return float(vis if vis is not None else 1.0)
 
 
+def framing_observation(landmarks, min_visibility, session_id):
+    """Tell the robot controller where the shoulders are in the camera picture."""
+    missing = {"detected": False, "session_id": session_id}
+    if not landmarks or len(landmarks) < 13:
+        return missing
+
+    left, right = landmarks[11], landmarks[12]
+    for shoulder in (left, right):
+        # Santi's detector accepts landmarks without an optional visibility score.
+        if shoulder.visibility is not None and shoulder.visibility < min_visibility:
+            return missing
+    return {
+        "detected": True,
+        "session_id": session_id,
+        "mid_x": round(float((left.x + right.x) / 2), 4),
+        "mid_y": round(float((left.y + right.y) / 2), 4),
+        "shoulder_width": round(float(abs(right.x - left.x)), 4),
+    }
+
+
 def _angle_from_vertical_deg(shoulder, elbow) -> float | None:
     """Measure angle (0..180 deg) between upper arm vector (shoulder->elbow) and vertical down."""
     sx, sy = _extract_xy(shoulder)
