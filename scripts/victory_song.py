@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Standalone entrance / victory music player for TrainerBot's MAX98357A speaker.
+
+Zero ROS dependencies — runs completely standalone.
+Priority when invoked with no arguments:
+  1. Play local offline MP3/WAV (~Music/final_countdown.mp3, ~/Music/victory.mp3, scripts/audio/victory.mp3)
+  2. Built-in synthesized "Final Countdown" synth-brass entrance riff (works offline forever)
+
+When online (at home), you can also stream or save any track/URL with `yt-dlp`:
+  python3 scripts/victory_song.py --search "Europe The Final Countdown" --duration 20
+  python3 scripts/victory_song.py --search "Europe The Final Countdown" --save ~/Music/final_countdown.mp3
+  python3 scripts/victory_song.py "https://www.youtube.com/watch?v=9jK-NcRmVcw" --duration 18
+"""
+
+import argparse
+import math
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+
+SAMPLE_RATE = 24000
+
+NOTE_HZ = {
+    "REST": 0.0,
+    "F#4": 369.99,
+    "G#4": 415.30,
+    "A4": 440.00,
+    "B4": 493.88,
+    "C#5": 554.37,
+    "D5": 587.33,
+    "E5": 659.25,
+    "F#5": 739.99,
+}
+
+# Classic 80s synth-brass entrance riff (~118 BPM, beat = 0.13s sixteenth grid)
+FINAL_COUNTDOWN_RIFF = [
+    ("C#5", 0.13), ("B4", 0.13), ("C#5", 0.48), ("F#4", 0.52), ("REST", 0.28),
+    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.24), ("C#5", 0.24), ("B4", 0.55), ("REST", 0.28),
+    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.48), ("F#4", 0.52), ("REST", 0.28),
+    ("B4", 0.13), ("A4", 0.13), ("B4", 0.24), ("A4", 0.24), ("G#4", 0.24), ("B4", 0.24), ("A4", 0.60),
+    ("C#5", 0.13), ("B4", 0.13), ("C#5", 0.48), ("F#4", 0.52), ("REST", 0.28),
+    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.24), ("C#5", 0.24), ("B4", 0.55),
+]
+
+
+def resolve_alsa_device(requested: str = "auto") -> str:
+    """Resolve 'auto' to the Pi I2S playback card via `aplay -l`."""
+    req = requested.strip()
+    if req and req.lower() != "auto":
+        return req
+    try:
+        res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=3)
+        for line in res.stdout.splitlines():
+            m = re.match(r"^card\s+(\d+):", line, re.IGNORECASE)
+            if not m:
+                continue
+            card_num = m.group(1)
+            lower = line.lower()
+            if any(
+                k in lower
+                for k in (
+                    "googlevoicehat",
+                    "voicehat",
+                    "sndrpigooglevoi",
+                    "max98357",
+                    "hifiberry",
+                    "i2s",
+                )
+            ):
+                return f"plughw:{card_num},0"
+    except Exception:
+        pass
+    return "default"
+
+
+def _has_internet(timeout_s: float = 2.0) -> bool:
+    try:
+        sock = socket.create_connection(("www.youtube.com", 443), timeout=timeout_s)
+        sock.close()
+        return True
+    except OSError:
+        return False
+
+
+def _play_raw_pcm(pcm_bytes: bytes, alsa_device: str, sample_rate: int = SAMPLE_RATE) -> int:
+    if os.environ.get("PULSE_SERVER") and shutil.which("paplay"):
+        cmd = [
+            "paplay", "--raw",
+            f"--rate={sample_rate}", "--format=s16le", "--channels=1",
+        ]
+    elif shutil.which("aplay"):
+        cmd = [
+            "aplay", "-q", "-D", alsa_device,
+            "-f", "S16_LE", "-r", str(sample_rate), "-c", "1", "-t", "raw",
+        ]
+    else:
+        print("[ERROR] Neither `aplay` nor `paplay` found on PATH.", file=sys.stderr)
+        return 1
+
+    proc = subprocess.run(cmd, input=pcm_bytes)
+    return proc.returncode
+
+
+def _synthesize_final_countdown(
+    volume: float = 0.65,
+    duration_limit: float | None = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> bytes:
+    """Synthesize a rich multi-harmonic 80s synth-brass entrance riff (16-bit mono PCM)."""
+    vol = max(0.05, min(1.0, float(volume)))
+    frames = bytearray()
+    elapsed = 0.0
+
+    for note_name, dur_s in FINAL_COUNTDOWN_RIFF:
+        if duration_limit is not None and elapsed >= duration_limit:
+            break
+        if duration_limit is not None and elapsed + dur_s > duration_limit:
+            dur_s = max(0.05, duration_limit - elapsed)
+        elapsed += dur_s
+
+        freq = NOTE_HZ[note_name]
+        total = max(1, int(sample_rate * dur_s))
+        attack = max(1, int(sample_rate * 0.018))
+        release = max(1, int(sample_rate * 0.040))
+
+        for i in range(total):
+            if freq <= 0.0:
+                frames.extend(b"\x00\x00")
+                continue
+
+            env = 1.0
+            if i < attack:
+                env = i / attack
+            elif i > total - release:
+                env = max(0.0, (total - i) / release)
+
+            t = i / sample_rate
+            # Two slightly detuned brass-like voices (fundamental + 2nd/3rd/5th harmonics)
+            w1 = 2.0 * math.pi * freq * t
+            w2 = 2.0 * math.pi * (freq * 1.004) * t
+            brass = (
+                0.55 * math.sin(w1)
+                + 0.25 * math.sin(2.0 * w1)
+                + 0.14 * math.sin(3.0 * w1)
+                + 0.06 * math.sin(5.0 * w1)
+                + 0.35 * math.sin(w2)
+            )
+            sample = int(max(-32767, min(32767, brass * env * vol * 16500)))
+            frames.extend(struct.pack("<h", sample))
+
+    return bytes(frames)
+
+
+def _play_audio_source(
+    src: str, alsa_device: str, volume: float, duration_limit: float | None
+) -> int:
+    vol = max(0.05, min(1.0, float(volume)))
+    has_ffmpeg = shutil.which("ffmpeg") is not None
+    use_pulse = bool(os.environ.get("PULSE_SERVER")) and shutil.which("paplay") is not None
+
+    if has_ffmpeg and (use_pulse or shutil.which("aplay") is not None):
+        ff_cmd = ["ffmpeg", "-loglevel", "warning", "-i", src]
+        if duration_limit is not None and duration_limit > 0:
+            ff_cmd.extend(["-t", str(duration_limit)])
+        ff_cmd.extend([
+            "-filter:a", f"volume={vol:.2f}",
+            "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1", "-",
+        ])
+        play_cmd = (
+            ["paplay", "--raw", f"--rate={SAMPLE_RATE}", "--format=s16le", "--channels=1"]
+            if use_pulse
+            else ["aplay", "-q", "-D", alsa_device, "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1", "-t", "raw"]
+        )
+        ff = subprocess.Popen(ff_cmd, stdout=subprocess.PIPE)
+        ap = subprocess.Popen(play_cmd, stdin=ff.stdout)
+        if ff.stdout:
+            ff.stdout.close()
+        ap.wait()
+        ff.wait()
+        return ap.returncode
+
+    if os.path.exists(src) and shutil.which("mpg123"):
+        cmd = (
+            ["mpg123", "-q", "-a", alsa_device, src]
+            if (not use_pulse and alsa_device != "default")
+            else ["mpg123", "-q", src]
+        )
+        return subprocess.run(cmd).returncode
+
+    print("[ERROR] Install `ffmpeg` (and `aplay`) to stream or play audio files.", file=sys.stderr)
+    return 1
+
+
+def _resolve_ytdlp_stream_url(target: str) -> str | None:
+    if not shutil.which("yt-dlp"):
+        return None
+    res = subprocess.run(
+        ["yt-dlp", "-f", "bestaudio/best", "--no-playlist", "-g", target],
+        capture_output=True, text=True, timeout=20,
+    )
+    if res.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+    return lines[0] if lines else None
+
+
+def _save_mp3_with_ytdlp(target: str, output_path: str) -> bool:
+    if not shutil.which("yt-dlp"):
+        print("[WARN] `yt-dlp` not installed; cannot save offline MP3.", file=sys.stderr)
+        return False
+    out_abs = os.path.abspath(os.path.expanduser(output_path))
+    os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+    stem, ext = os.path.splitext(out_abs)
+    template = f"{stem}.%(ext)s" if ext.lower() == ".mp3" else f"{out_abs}.%(ext)s"
+    res = subprocess.run(
+        [
+            "yt-dlp", "-x", "--audio-format", "mp3",
+            "--no-playlist", "-o", template, target,
+        ],
+        timeout=180,
+    )
+    return res.returncode == 0
+
+
+def _find_default_local_mp3() -> str | None:
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.expanduser("~/Music/final_countdown.mp3"),
+        os.path.expanduser("~/Music/victory.mp3"),
+        os.path.join(here, "audio", "final_countdown.mp3"),
+        os.path.join(here, "audio", "victory.mp3"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            return path
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Standalone TrainerBot victory / entrance music player.")
+    parser.add_argument("source", nargs="?", help="Local audio file path OR http(s):// URL (YouTube / MP3).")
+    parser.add_argument("--search", help="YouTube search query to stream or save (requires yt-dlp + internet).")
+    parser.add_argument("--save", help="Download audio as MP3 to this path (e.g. ~/Music/final_countdown.mp3).")
+    parser.add_argument("--device", default="auto", help="ALSA device (default: auto-detect I2S MAX98357A).")
+    parser.add_argument("--volume", type=float, default=0.65, help="Output scale 0.05..1.0 (default: 0.65).")
+    parser.add_argument("--duration", type=float, default=None, help="Optional clip limit in seconds.")
+    parser.add_argument("--synth", action="store_true", help="Force built-in Final Countdown synth brass intro.")
+    args = parser.parse_args()
+
+    alsa_dev = resolve_alsa_device(args.device)
+    print(f"[victory_song] Audio device: {alsa_dev}")
+
+    if args.synth:
+        print("[victory_song] Playing built-in Final Countdown synth intro!")
+        pcm = _synthesize_final_countdown(volume=args.volume, duration_limit=args.duration)
+        return _play_raw_pcm(pcm, alsa_dev)
+
+    # Save mode (for pre-caching offline entrance music at home)
+    if args.save:
+        target = f"ytsearch1:{args.search}" if args.search else args.source
+        if not target:
+            print("[ERROR] Pass a URL or --search query with --save.", file=sys.stderr)
+            return 2
+        if not _has_internet():
+            print("[ERROR] Internet is required to download with --save.", file=sys.stderr)
+            return 1
+        print(f"[victory_song] Downloading MP3 to {os.path.expanduser(args.save)}...")
+        if _save_mp3_with_ytdlp(target, args.save):
+            saved = os.path.expanduser(args.save)
+            if os.path.isfile(saved):
+                return _play_audio_source(saved, alsa_dev, args.volume, args.duration)
+            return 0
+        return 1
+
+    # Search or URL mode
+    if args.search or (args.source and re.match(r"^https?://", args.source, re.IGNORECASE)):
+        target = f"ytsearch1:{args.search}" if args.search else args.source
+        if _has_internet():
+            stream_url = _resolve_ytdlp_stream_url(target)
+            if stream_url:
+                print("[victory_song] Streaming audio via yt-dlp...")
+                if _play_audio_source(stream_url, alsa_dev, args.volume, args.duration) == 0:
+                    return 0
+            elif args.source and not args.search:
+                print("[victory_song] Streaming direct audio URL...")
+                if _play_audio_source(args.source, alsa_dev, args.volume, args.duration) == 0:
+                    return 0
+        else:
+            print("[victory_song] No internet detected — falling back to offline audio.")
+
+    # Local file explicit or default cache
+    local_path = (
+        os.path.expanduser(args.source)
+        if args.source and os.path.isfile(os.path.expanduser(args.source))
+        else _find_default_local_mp3()
+    )
+    if local_path:
+        print(f"[victory_song] Playing local file: {local_path}")
+        return _play_audio_source(local_path, alsa_dev, args.volume, args.duration)
+
+    # Ultimate offline fallback: zero-dependency synth Final Countdown
+    print("[victory_song] Playing offline Final Countdown synth intro!")
+    pcm = _synthesize_final_countdown(volume=args.volume, duration_limit=args.duration)
+    return _play_raw_pcm(pcm, alsa_dev)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

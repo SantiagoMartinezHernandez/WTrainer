@@ -56,7 +56,7 @@ class MicNode(Node):
         self.declare_parameter("chunk_ms", 100)
         self.declare_parameter("echo_holdoff_sec", 0.15)
         self.declare_parameter("start_active", False)
-        self.declare_parameter("software_gain", 4.0)
+        self.declare_parameter("software_gain", 8.0)
 
         requested_dev = str(self.get_parameter("alsa_device").value)
         self.alsa_device = _resolve_alsa_device(requested_dev)
@@ -64,7 +64,7 @@ class MicNode(Node):
         self.chunk_ms = int(self.get_parameter("chunk_ms").value)
         self.echo_holdoff_sec = float(self.get_parameter("echo_holdoff_sec").value)
         self.mic_active = bool(self.get_parameter("start_active").value)
-        self.software_gain = max(1.0, min(12.0, float(self.get_parameter("software_gain").value)))
+        self.software_gain = max(1.0, min(20.0, float(self.get_parameter("software_gain").value)))
 
         # 2 bytes per S16_LE mono sample
         self.chunk_bytes = int(self.sample_rate * 2 * (self.chunk_ms / 1000.0))
@@ -86,7 +86,8 @@ class MicNode(Node):
             self.get_logger().warn("`arecord` not found; mic_node idle.")
 
         self.get_logger().info(
-            f"mic_node ready (device={self.alsa_device}, rate={self.sample_rate} Hz, active={self.mic_active})"
+            f"mic_node ready (device={self.alsa_device}, rate={self.sample_rate} Hz, "
+            f"gain={self.software_gain:.1f}x, active={self.mic_active})"
         )
 
     def _on_speaker_busy(self, msg: Bool):

@@ -16,3 +16,4 @@ install/
 log/
 *.egg-info/
 node_modules/
+.nodered_local/

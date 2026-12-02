@@ -17,6 +17,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -24,6 +25,7 @@ def generate_launch_description():
     servo_type_arg = DeclareLaunchArgument("servo_type", default_value="pwm")
     gpio_pin_arg = DeclareLaunchArgument("gpio_pin", default_value="12")
     alsa_mic_arg = DeclareLaunchArgument("alsa_mic", default_value="auto")
+    mic_gain_arg = DeclareLaunchArgument("mic_gain", default_value="8.0")
     mic_start_active_arg = DeclareLaunchArgument("mic_start_active", default_value="false")
     alsa_speaker_arg = DeclareLaunchArgument("alsa_speaker", default_value="auto")
     enable_speaker_arg = DeclareLaunchArgument("enable_speaker", default_value="false")
@@ -104,6 +106,7 @@ def generate_launch_description():
             "alsa_device": LaunchConfiguration("alsa_mic"),
             "sample_rate": 16000,
             "start_active": LaunchConfiguration("mic_start_active"),
+            "software_gain": ParameterValue(LaunchConfiguration("mic_gain"), value_type=float),
         }],
     )
 
@@ -112,6 +115,7 @@ def generate_launch_description():
         servo_type_arg,
         gpio_pin_arg,
         alsa_mic_arg,
+        mic_gain_arg,
         mic_start_active_arg,
         alsa_speaker_arg,
         enable_speaker_arg,
