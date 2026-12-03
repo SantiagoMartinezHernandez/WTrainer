@@ -2,14 +2,15 @@
 """Standalone entrance / victory music player for TrainerBot's MAX98357A speaker.
 
 Zero ROS dependencies — runs completely standalone.
-Priority when invoked with no arguments:
-  1. Play local offline MP3/WAV (~Music/final_countdown.mp3, ~/Music/victory.mp3, scripts/audio/victory.mp3)
-  2. Built-in synthesized "Final Countdown" synth-brass entrance riff (works offline forever)
+Default behavior (no arguments):
+  Plays the built-in synthesized "Final Countdown" synth-brass entrance riff
+  (works offline forever, no files or internet needed).
 
-When online (at home), you can also stream or save any track/URL with `yt-dlp`:
+Optional explicit modes:
+  python3 scripts/victory_song.py --local
+  python3 scripts/victory_song.py ~/Music/final_countdown.mp3
   python3 scripts/victory_song.py --search "Europe The Final Countdown" --duration 20
   python3 scripts/victory_song.py --search "Europe The Final Countdown" --save ~/Music/final_countdown.mp3
-  python3 scripts/victory_song.py "https://www.youtube.com/watch?v=9jK-NcRmVcw" --duration 18
 """
 
 import argparse
@@ -248,13 +249,14 @@ def main() -> int:
     parser.add_argument("--device", default="auto", help="ALSA device (default: auto-detect I2S MAX98357A).")
     parser.add_argument("--volume", type=float, default=0.65, help="Output scale 0.05..1.0 (default: 0.65).")
     parser.add_argument("--duration", type=float, default=None, help="Optional clip limit in seconds.")
-    parser.add_argument("--synth", action="store_true", help="Force built-in Final Countdown synth brass intro.")
+    parser.add_argument("--synth", action="store_true", help="Play built-in Final Countdown synth brass intro (default when no source/search/local given).")
+    parser.add_argument("--local", action="store_true", help="Look for cached ~/Music/final_countdown.mp3 or victory.mp3 instead of synth.")
     args = parser.parse_args()
 
     alsa_dev = resolve_alsa_device(args.device)
     print(f"[victory_song] Audio device: {alsa_dev}")
 
-    if args.synth:
+    if args.synth or (not args.source and not args.search and not args.save and not args.local):
         print("[victory_song] Playing built-in Final Countdown synth intro!")
         pcm = _synthesize_final_countdown(volume=args.volume, duration_limit=args.duration)
         return _play_raw_pcm(pcm, alsa_dev)
@@ -292,12 +294,12 @@ def main() -> int:
         else:
             print("[victory_song] No internet detected — falling back to offline audio.")
 
-    # Local file explicit or default cache
-    local_path = (
-        os.path.expanduser(args.source)
-        if args.source and os.path.isfile(os.path.expanduser(args.source))
-        else _find_default_local_mp3()
-    )
+    # Local file explicit or --local opt-in
+    local_path = None
+    if args.source and os.path.isfile(os.path.expanduser(args.source)):
+        local_path = os.path.expanduser(args.source)
+    elif args.local:
+        local_path = _find_default_local_mp3()
     if local_path:
         print(f"[victory_song] Playing local file: {local_path}")
         return _play_audio_source(local_path, alsa_dev, args.volume, args.duration)

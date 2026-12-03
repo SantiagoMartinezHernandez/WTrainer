@@ -26,6 +26,8 @@ PATTERNS=(
     "gemini_live_node"
     "rosbridge_websocket"
     "rosapi_node"
+    "nodered_pi_settings.js"
+    "node-red"
 )
 
 send_signal() {

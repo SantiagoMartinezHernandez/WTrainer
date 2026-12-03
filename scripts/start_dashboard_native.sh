@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Zero-Docker launcher for the 2-page Node-RED dashboard (Assaf Page 1 + Santi Page 2)
-# with optional automatic SSH tunnel to the Pi.
+# with optional SSH tunnel or LAN-wide hosting (--lan) and offline pre-install (--install-only).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +10,8 @@ PI_IP=""
 PI_USER="ubuntu"
 UI_PORT="1880"
 ROS_PORT="9090"
+LAN_MODE=false
+INSTALL_ONLY=false
 
 usage() {
     cat <<'EOF'
@@ -18,6 +20,8 @@ Usage: bash scripts/start_dashboard_native.sh [options]
   --user <USER>      SSH user on the Pi (default: ubuntu)
   --port <PORT>      Node-RED dashboard HTTP port (default: 1880)
   --ros-port <PORT>  Local rosbridge WebSocket port (default: 9090)
+  --lan              Bind Node-RED on 0.0.0.0 so any phone/laptop on the Wi-Fi can connect
+  --install-only     Install local Node-RED packages and build flows.json, then exit
   -h, --help         Show this help message
 EOF
 }
@@ -40,6 +44,14 @@ while [[ $# -gt 0 ]]; do
             ROS_PORT="${2:-9090}"
             shift 2
             ;;
+        --lan)
+            LAN_MODE=true
+            shift
+            ;;
+        --install-only)
+            INSTALL_ONLY=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -55,7 +67,7 @@ done
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
     cat >&2 <<'EOF'
 [ERROR] Node.js and npm are required to run Node-RED without Docker.
-Install them in Ubuntu/WSL with:
+Install them in Ubuntu with:
   sudo apt update && sudo apt install -y nodejs npm
 EOF
     exit 1
@@ -85,6 +97,11 @@ node "$REPO_DIR/exercise_app/interface/join_flows.js" \
     "$REPO_DIR/trainerbot_rehab/dashboard/flows.json" \
     "$USER_DIR/flows.json"
 
+if [[ "$INSTALL_ONLY" == true ]]; then
+    echo "Node-RED packages and merged flows.json are installed and ready in ${LOCAL_DIR}."
+    exit 0
+fi
+
 TUNNEL_PID=""
 cleanup() {
     if [[ -n "$TUNNEL_PID" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
@@ -112,10 +129,27 @@ export NODE_PATH="$LOCAL_DIR/node_modules"
 export TRAINERBOT_ROS_PORT="$ROS_PORT"
 export TRAINERBOT_REPORT_DIR="$REPORT_DIR"
 
+SETTINGS_FILE="$REPO_DIR/exercise_app/interface/settings.js"
+if [[ "$LAN_MODE" == true ]]; then
+    SETTINGS_FILE="$REPO_DIR/scripts/nodered_pi_settings.js"
+    export TRAINERBOT_UI_HOST="0.0.0.0"
+    export TRAINERBOT_UI_PORT="$UI_PORT"
+fi
+
 echo "============================================================"
 echo " TrainerBot Dashboard (Native Node-RED — No Docker)"
-echo " Assaf Exercises (Page 1): http://127.0.0.1:${UI_PORT}/dashboard/page1"
-echo " Santi Guided   (Page 2):  http://127.0.0.1:${UI_PORT}/dashboard/santi"
+if [[ "$LAN_MODE" == true ]]; then
+    HOST_NAME="$(hostname 2>/dev/null || echo tbot)"
+    LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    echo " Phone/Laptop Page 1:      http://${HOST_NAME}.local:${UI_PORT}/dashboard/page1"
+    if [[ -n "$LAN_IP" ]]; then
+        echo " Direct IP Page 1:         http://${LAN_IP}:${UI_PORT}/dashboard/page1"
+    fi
+    echo " Guided Rehab (Page 2):    /dashboard/santi"
+else
+    echo " Assaf Exercises (Page 1): http://127.0.0.1:${UI_PORT}/dashboard/page1"
+    echo " Santi Guided   (Page 2):  http://127.0.0.1:${UI_PORT}/dashboard/santi"
+fi
 echo " Reports saved to:         ${REPORT_DIR}"
 echo " Press Ctrl+C to stop dashboard${PI_IP:+ and SSH tunnel}."
 echo "============================================================"
@@ -123,4 +157,4 @@ echo "============================================================"
 "$LOCAL_DIR/node_modules/.bin/node-red" \
     -u "$USER_DIR" \
     --port "$UI_PORT" \
-    --settings "$REPO_DIR/exercise_app/interface/settings.js"
+    --settings "$SETTINGS_FILE"

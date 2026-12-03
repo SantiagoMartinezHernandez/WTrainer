@@ -199,7 +199,7 @@ def main() -> int:
                         _play_chime([(587.33, 0.09), (880.00, 0.16)], alsa_dev)
                         if args.entrance and os.path.isfile(victory_script):
                             subprocess.run(
-                                [sys.executable, victory_script, "--device", alsa_dev, "--duration", "12"],
+                                [sys.executable, victory_script, "--synth", "--device", alsa_dev, "--duration", "12"],
                                 timeout=20,
                             )
                         cmd = ["bash", start_script, *args.launch_args]

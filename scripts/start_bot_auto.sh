@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Smart all-on-bot launcher: probes internet connectivity for 2.5s and enables
-# Gemini Live + online Google UK TTS when reachable with a valid API key, or
-# cleanly starts in offline Vosk + local/cached TTS mode (e.g. on ProFab).
+# Smart all-on-bot launcher:
+#   1. Probes internet connectivity for 2.5s and enables Gemini Live + online Google UK TTS
+#      when reachable with a valid API key, or cleanly starts in offline Vosk mode.
+#   2. Optionally starts Assaf's 2-page Node-RED UI directly on the Pi (0.0.0.0:1880) when
+#      .nodered_local is installed so phones and laptops connect with zero extra terminals.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +21,8 @@ if [[ -f "$HOME/turtlebot3_ws/install/setup.bash" ]]; then
 fi
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-108}"
+START_DASHBOARD="${START_DASHBOARD:-1}"
+UI_PORT="${UI_PORT:-1880}"
 
 if [[ -f "$REPO_DIR/.env" ]]; then
     set -a
@@ -70,9 +74,59 @@ else
     mode_label="OFFLINE (No internet -> Vosk + cached/espeak TTS)"
 fi
 
+NODERED_PID=""
+ROS_PID=""
+cleanup() {
+    if [[ -n "$ROS_PID" ]] && kill -0 "$ROS_PID" 2>/dev/null; then
+        kill -INT "$ROS_PID" 2>/dev/null || true
+        wait "$ROS_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$NODERED_PID" ]] && kill -0 "$NODERED_PID" 2>/dev/null; then
+        kill "$NODERED_PID" 2>/dev/null || true
+        wait "$NODERED_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup INT TERM EXIT
+
+LOCAL_DIR="$REPO_DIR/.nodered_local"
+USER_DIR="$LOCAL_DIR/user"
+REPORT_DIR="$REPO_DIR/outputs/reports"
+UI_STATUS="Disabled (START_DASHBOARD=0)"
+
+if [[ "$START_DASHBOARD" == "1" ]]; then
+    if [[ -x "$LOCAL_DIR/node_modules/.bin/node-red" ]] && command -v node >/dev/null 2>&1; then
+        mkdir -p "$USER_DIR" "$REPORT_DIR"
+        node "$REPO_DIR/exercise_app/interface/join_flows.js" \
+            "$REPO_DIR/exercise_app/interface/flows.json" \
+            "$REPO_DIR/trainerbot_rehab/dashboard/flows.json" \
+            "$USER_DIR/flows.json"
+
+        HOST_NAME="$(hostname 2>/dev/null || echo tbot)"
+        LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+
+        NODE_PATH="$LOCAL_DIR/node_modules" \
+        TRAINERBOT_ROS_PORT="9090" \
+        TRAINERBOT_UI_HOST="0.0.0.0" \
+        TRAINERBOT_UI_PORT="$UI_PORT" \
+        TRAINERBOT_REPORT_DIR="$REPORT_DIR" \
+        "$LOCAL_DIR/node_modules/.bin/node-red" \
+            -u "$USER_DIR" \
+            --port "$UI_PORT" \
+            --settings "$REPO_DIR/scripts/nodered_pi_settings.js" \
+            >/tmp/trainerbot_nodered.log 2>&1 &
+        NODERED_PID=$!
+        UI_STATUS="http://${HOST_NAME}.local:${UI_PORT}/dashboard/page1${LAN_IP:+  (or http://${LAN_IP}:${UI_PORT}/dashboard/page1)}"
+    else
+        UI_STATUS="Not installed on Pi yet — run once: bash scripts/start_dashboard_native.sh --install-only"
+    fi
+fi
+
 echo "============================================================"
 echo " TrainerBot Smart Launch (ROS_DOMAIN_ID=${ROS_DOMAIN_ID})"
 echo " Network Mode: ${mode_label}"
+echo " Dashboard UI: ${UI_STATUS}"
 echo "============================================================"
 
-exec ros2 launch trainerbot_rehab all_on_bot.launch.py enable_speaker:=true start_following:=false "$@"
+ros2 launch trainerbot_rehab all_on_bot.launch.py enable_speaker:=true start_following:=false "$@" &
+ROS_PID=$!
+wait "$ROS_PID"
