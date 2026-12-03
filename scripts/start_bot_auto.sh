@@ -21,6 +21,8 @@ if [[ -f "$HOME/turtlebot3_ws/install/setup.bash" ]]; then
 fi
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-108}"
+export TURTLEBOT3_MODEL="${TURTLEBOT3_MODEL:-burger}"
+export LDS_MODEL="${LDS_MODEL:-LDS-03}"
 START_DASHBOARD="${START_DASHBOARD:-1}"
 UI_PORT="${UI_PORT:-1880}"
 
