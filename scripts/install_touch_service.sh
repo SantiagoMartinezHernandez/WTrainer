@@ -29,8 +29,8 @@ Wants=network-online.target
 Type=simple
 User=${TARGET_USER}
 Group=${TARGET_USER}
-SupplementaryGroups=gpio audio video dialout
 Environment="HOME=${TARGET_HOME}"
+Environment="PYTHONUNBUFFERED=1"
 WorkingDirectory=${REPO_DIR}
 ExecStart=/usr/bin/python3 ${SCRIPT_DIR}/touch_launcher.py ${EXTRA_FLAG}
 Restart=on-failure
