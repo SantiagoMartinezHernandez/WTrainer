@@ -4,6 +4,7 @@ const baseSettings = require("../exercise_app/interface/settings");
 
 module.exports = {
     ...baseSettings,
+    flowFile: "flows.json",
     uiHost: process.env.TRAINERBOT_UI_HOST || "0.0.0.0",
     uiPort: Number(process.env.TRAINERBOT_UI_PORT || baseSettings.uiPort || 1880),
 };

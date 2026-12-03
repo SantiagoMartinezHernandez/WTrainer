@@ -74,9 +74,9 @@ EOF
 fi
 
 LOCAL_DIR="$REPO_DIR/.nodered_local"
-USER_DIR="$LOCAL_DIR/user"
+USER_DIR="$LOCAL_DIR"
 REPORT_DIR="$REPO_DIR/outputs/reports"
-mkdir -p "$LOCAL_DIR" "$USER_DIR" "$REPORT_DIR"
+mkdir -p "$LOCAL_DIR" "$REPORT_DIR"
 
 # Install pinned Node-RED + plugins once inside .nodered_local (zero Docker needed)
 if [[ ! -x "$LOCAL_DIR/node_modules/.bin/node-red" ]] \

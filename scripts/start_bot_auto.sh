@@ -91,7 +91,7 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 LOCAL_DIR="$REPO_DIR/.nodered_local"
-USER_DIR="$LOCAL_DIR/user"
+USER_DIR="$LOCAL_DIR"
 REPORT_DIR="$REPO_DIR/outputs/reports"
 UI_STATUS="Disabled (START_DASHBOARD=0)"
 

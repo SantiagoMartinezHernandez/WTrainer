@@ -7,7 +7,8 @@ Reads a 3-pin TTP223 capacitive touch sensor:
   - OUT -> Pi Pin 11 (GPIO 17)
 
 Behavior:
-  - Short tap when idle: plays optional entrance song + starts `scripts/start_bot_auto.sh`
+  - Short tap when idle: plays chime (+ synth entrance if `--entrance`) & starts `scripts/start_bot_auto.sh`
+  - Long hold (>= 3.0s) when idle: Easter Egg! plays Final Countdown `--synth` & starts `scripts/start_bot_auto.sh`
   - Long hold (>= 3.0s) while running: runs `scripts/stop_system.sh` (stops nodes & LiDAR)
 """
 
@@ -156,7 +157,7 @@ def main() -> int:
     bot_proc: subprocess.Popen | None = None
     press_start: float | None = None
     cooldown_until = 0.0
-    stopped_during_hold = False
+    action_taken_during_hold = False
 
     start_script = os.path.join(SCRIPT_DIR, "start_bot_auto.sh")
     stop_script = os.path.join(SCRIPT_DIR, "stop_system.sh")
@@ -164,6 +165,26 @@ def main() -> int:
 
     def _is_running() -> bool:
         return bot_proc is not None and bot_proc.poll() is None
+
+    def _start_bot(play_entrance: bool) -> None:
+        nonlocal bot_proc, cooldown_until
+        _play_chime([(587.33, 0.09), (880.00, 0.16)], alsa_dev)
+        if play_entrance and os.path.isfile(victory_script):
+            subprocess.run(
+                [sys.executable, victory_script, "--synth", "--device", alsa_dev, "--duration", "12"],
+                timeout=20,
+            )
+        cmd = ["bash", start_script, *args.launch_args]
+        with open(LOG_PATH, "w", encoding="utf-8") as log_fh:
+            bot_proc = subprocess.Popen(
+                cmd,
+                cwd=REPO_DIR,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        print(f"[touch_launcher] Started PID {bot_proc.pid} (log: {LOG_PATH}). Hold {args.hold_stop_sec:.1f}s to stop.")
+        cooldown_until = time.monotonic() + 1.5
 
     try:
         while not stop_requested:
@@ -180,40 +201,29 @@ def main() -> int:
             if pressed:
                 if press_start is None:
                     press_start = now
-                    stopped_during_hold = False
+                    action_taken_during_hold = False
 
                 held_sec = now - press_start
-                if _is_running() and not stopped_during_hold and held_sec >= args.hold_stop_sec:
-                    print("[touch_launcher] Long touch detected -> stopping TrainerBot & LiDAR...")
-                    _play_chime([(523.25, 0.10), (349.23, 0.20)], alsa_dev)
-                    subprocess.run(["bash", stop_script], timeout=15)
-                    bot_proc = None
-                    stopped_during_hold = True
-                    cooldown_until = time.monotonic() + 1.0
+                if not action_taken_during_hold and held_sec >= args.hold_stop_sec:
+                    if _is_running():
+                        print("[touch_launcher] Long touch detected -> stopping TrainerBot & LiDAR...")
+                        _play_chime([(523.25, 0.10), (349.23, 0.20)], alsa_dev)
+                        subprocess.run(["bash", stop_script], timeout=15)
+                        bot_proc = None
+                        action_taken_during_hold = True
+                        cooldown_until = time.monotonic() + 1.0
+                    else:
+                        print("[touch_launcher] Easter egg 3s hold -> Final Countdown entrance + launch!")
+                        _start_bot(play_entrance=True)
+                        action_taken_during_hold = True
             else:
                 if press_start is not None:
                     held_sec = now - press_start
                     press_start = None
-                    if not stopped_during_hold and not _is_running() and held_sec >= 0.05:
+                    if not action_taken_during_hold and not _is_running() and held_sec >= 0.05:
                         print("[touch_launcher] Touch detected -> launching TrainerBot!")
-                        _play_chime([(587.33, 0.09), (880.00, 0.16)], alsa_dev)
-                        if args.entrance and os.path.isfile(victory_script):
-                            subprocess.run(
-                                [sys.executable, victory_script, "--synth", "--device", alsa_dev, "--duration", "12"],
-                                timeout=20,
-                            )
-                        cmd = ["bash", start_script, *args.launch_args]
-                        with open(LOG_PATH, "w", encoding="utf-8") as log_fh:
-                            bot_proc = subprocess.Popen(
-                                cmd,
-                                cwd=REPO_DIR,
-                                stdout=log_fh,
-                                stderr=subprocess.STDOUT,
-                                start_new_session=True,
-                            )
-                        print(f"[touch_launcher] Started PID {bot_proc.pid} (log: {LOG_PATH}). Hold {args.hold_stop_sec:.1f}s to stop.")
-                        cooldown_until = time.monotonic() + 1.5
-                    elif _is_running() and not stopped_during_hold and held_sec >= 0.05:
+                        _start_bot(play_entrance=bool(args.entrance))
+                    elif _is_running() and not action_taken_during_hold and held_sec >= 0.05:
                         print(f"[touch_launcher] Already running (held {held_sec:.1f}s; hold >= {args.hold_stop_sec:.1f}s to stop).")
                         cooldown_until = time.monotonic() + 0.3
 
