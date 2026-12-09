@@ -61,11 +61,11 @@ class RobotPIDControllerNode(Node):
         self.declare_parameter("min_manual_safety_dist", 0.25)
         self.declare_parameter("target_shoulder_width_min", 0.16)
         self.declare_parameter("target_shoulder_width_max", 0.28)
-        self.declare_parameter("y_grid_min", 0.32)
-        self.declare_parameter("y_grid_max", 0.68)
-        self.declare_parameter("tilt_cooldown_sec", 0.8)
-        self.declare_parameter("tilt_step_gain", 18.0)
-        self.declare_parameter("tilt_max_step_deg", 5.0)
+        self.declare_parameter("y_grid_min", 0.38)
+        self.declare_parameter("y_grid_max", 0.62)
+        self.declare_parameter("tilt_cooldown_sec", 0.06)
+        self.declare_parameter("tilt_step_gain", 22.0)
+        self.declare_parameter("tilt_max_step_deg", 2.5)
         self.declare_parameter("watchdog_timeout_sec", 1.8)
 
         self.follow_request_until = (time.monotonic() + FOLLOW_DISCOVERY_SECONDS
@@ -95,11 +95,11 @@ class RobotPIDControllerNode(Node):
             integral_limit=1.0, deadband=0.10, ema_alpha=0.20,
         )
         self.yaw_pid = PIDController(
-            kp=1.5, ki=0.05, kd=0.22, output_min=-0.75, output_max=0.75,
+            kp=2.0, ki=0.05, kd=0.25, output_min=-0.75, output_max=0.75,
             integral_limit=0.3, deadband=0.04, ema_alpha=0.40,
         )
         self.dist_pid = PIDController(
-            kp=0.45, ki=0.02, kd=0.08, output_min=-0.14, output_max=0.18,
+            kp=0.60, ki=0.02, kd=0.09, output_min=-0.14, output_max=0.18,
             integral_limit=0.2, deadband=0.08, ema_alpha=0.35,
         )
 
@@ -324,7 +324,7 @@ class RobotPIDControllerNode(Node):
                 self.current_tilt = max(-45.0, min(45.0, self.current_tilt + delta))
                 self._last_tilt_time = now
                 desired_tilt = float(self.current_tilt + self.tilt_offset_deg)
-                if abs(desired_tilt - self._last_published_tilt) >= 1.5:
+                if abs(desired_tilt - self._last_published_tilt) >= 0.25:
                     self._last_published_tilt = desired_tilt
                     self.tilt_pub.publish(Float32(data=desired_tilt))
 

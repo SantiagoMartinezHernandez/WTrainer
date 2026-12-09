@@ -129,11 +129,12 @@ export NODE_PATH="$LOCAL_DIR/node_modules"
 export TRAINERBOT_ROS_PORT="$ROS_PORT"
 export TRAINERBOT_REPORT_DIR="$REPORT_DIR"
 
-SETTINGS_FILE="$REPO_DIR/exercise_app/interface/settings.js"
+SETTINGS_FILE="$REPO_DIR/scripts/nodered_pi_settings.js"
+export TRAINERBOT_UI_PORT="$UI_PORT"
 if [[ "$LAN_MODE" == true ]]; then
-    SETTINGS_FILE="$REPO_DIR/scripts/nodered_pi_settings.js"
     export TRAINERBOT_UI_HOST="0.0.0.0"
-    export TRAINERBOT_UI_PORT="$UI_PORT"
+else
+    export TRAINERBOT_UI_HOST="127.0.0.1"
 fi
 
 echo "============================================================"

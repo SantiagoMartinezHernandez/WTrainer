@@ -162,9 +162,9 @@ class VisionPoseNode(Node):
         except (ValueError, TypeError, AttributeError):
             return
 
-        if self.active_exercise_id in EXERCISE_APP_MODES:
-            self._close_mediapipe()  # Free the pose model while the exercise node uses the camera.
-        elif self.mp_mode is None:
+        # Keep the loaded pose model warm in RAM while exercise_node owns /image_raw/compressed
+        # so switching back to Idle / Auto Framing / Guided Rehab is instant without camera timeouts.
+        if self.active_exercise_id not in EXERCISE_APP_MODES and self.mp_mode is None:
             self._init_mediapipe()
 
     def _follow_active_cb(self, msg: Bool):
@@ -274,7 +274,7 @@ class VisionPoseNode(Node):
         h, w = frame.shape[:2]
         # Framing Safety Grid box (shoulders inside this box need zero servo/wheel correction)
         gx1, gx2 = int(0.38 * w), int(0.62 * w)
-        gy1, gy2 = int(0.32 * h), int(0.68 * h)
+        gy1, gy2 = int(0.38 * h), int(0.62 * h)
         cv2.rectangle(frame, (gx1, gy1), (gx2, gy2), (60, 170, 90), 1)
         cv2.rectangle(frame, (0, 0), (w, 54), (20, 24, 28), -1)
         follow_tag = "PI-PID: ON" if self.follow_enabled else "PI-PID: OFF"

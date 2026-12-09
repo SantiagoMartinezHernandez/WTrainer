@@ -41,9 +41,9 @@ class SmoothServoNode(Node):
         self.declare_parameter("min_angle", -45.0)
         self.declare_parameter("max_angle", 45.0)
         self.declare_parameter("invert_direction", False)
-        self.declare_parameter("max_deg_per_sec", 30.0)      # Smooth slew rate limit
-        self.declare_parameter("smooth_alpha", 0.15)         # EMA smoothing factor
-        self.declare_parameter("detach_after_sec", 0.35)     # Detach PWM when settled to stop jitter
+        self.declare_parameter("max_deg_per_sec", 45.0)      # Smooth continuous slew rate limit
+        self.declare_parameter("smooth_alpha", 0.25)         # Responsive EMA smoothing factor
+        self.declare_parameter("detach_after_sec", 0.85)     # Detach PWM only once truly idle
         self.declare_parameter("startup_selftest", True)
         self.declare_parameter("selftest_angle_deg", 25.0)
 
@@ -186,7 +186,7 @@ class SmoothServoNode(Node):
             return
         angle = max(self.min_angle, min(self.max_angle, float(msg.data)))
         new_target = -angle if self.invert else angle
-        if abs(new_target - self.target_angle) < 1.5:
+        if abs(new_target - self.target_angle) < 0.2:
             return
         self.target_angle = new_target
         self._settled_since = None
@@ -243,11 +243,11 @@ class SmoothServoNode(Node):
         # 2. Slew-rate limit step size per 20 ms tick
         max_step = self.max_deg_per_sec * self.dt
         diff = self.filtered_target - self.current_angle
-        if abs(diff) <= 0.4:
+        if abs(diff) <= 0.15:
             if (
                 self._selftest_phase == "DONE"
                 and self.backend == "pwm"
-                and abs(self.target_angle - self.current_angle) <= 0.8
+                and abs(self.target_angle - self.current_angle) <= 0.35
             ):
                 now = time.monotonic()
                 if self._settled_since is None:
@@ -260,8 +260,8 @@ class SmoothServoNode(Node):
         step = max(-max_step, min(max_step, diff))
         self.current_angle += step
 
-        # Only send hardware write if angle changed meaningfully (reduces servo chatter)
-        if self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= 0.6:
+        # Write smooth micro-steps at 50 Hz once angle advances >= 0.15 deg
+        if self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= 0.15:
             self._write_hardware(self.current_angle)
             self.last_written_angle = self.current_angle
 

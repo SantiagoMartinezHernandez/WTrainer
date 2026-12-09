@@ -27,6 +27,19 @@ SAMPLE_RATE = 24000
 
 NOTE_HZ = {
     "REST": 0.0,
+    # Driving 80s synth bass register (audible harmonics through small speakers)
+    "B1": 61.74,
+    "C#2": 69.30,
+    "D2": 73.42,
+    "E2": 82.41,
+    "F#2": 92.50,
+    "A2": 110.00,
+    "B2": 123.47,
+    "C#3": 138.59,
+    "D3": 146.83,
+    "E3": 164.81,
+    "F#3": 185.00,
+    # Lead synth brass register
     "F#4": 369.99,
     "G#4": 415.30,
     "A4": 440.00,
@@ -37,14 +50,29 @@ NOTE_HZ = {
     "F#5": 739.99,
 }
 
-# Classic 80s synth-brass entrance riff (~118 BPM, beat = 0.13s sixteenth grid)
+# Classic 80s synth-brass + driving bass groove (~118 BPM):
+# (lead_note, bass_note, duration_s, boom_hit)
 FINAL_COUNTDOWN_RIFF = [
-    ("C#5", 0.13), ("B4", 0.13), ("C#5", 0.48), ("F#4", 0.52), ("REST", 0.28),
-    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.24), ("C#5", 0.24), ("B4", 0.55), ("REST", 0.28),
-    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.48), ("F#4", 0.52), ("REST", 0.28),
-    ("B4", 0.13), ("A4", 0.13), ("B4", 0.24), ("A4", 0.24), ("G#4", 0.24), ("B4", 0.24), ("A4", 0.60),
-    ("C#5", 0.13), ("B4", 0.13), ("C#5", 0.48), ("F#4", 0.52), ("REST", 0.28),
-    ("D5", 0.13), ("C#5", 0.13), ("D5", 0.24), ("C#5", 0.24), ("B4", 0.55),
+    # Bar 1: pa-ra-ra -> BOOMMM! (F#m)
+    ("C#5", "F#2", 0.13, False), ("B4", "F#2", 0.13, False),
+    ("C#5", "F#2", 0.48, False), ("F#4", "F#2", 0.56, True), ("REST", "F#2", 0.26, False),
+    # Bar 2: pa-ra-ra-pa-pa -> BOOMMM! (D)
+    ("D5", "D2", 0.13, False), ("C#5", "D2", 0.13, False),
+    ("D5", "D2", 0.24, False), ("C#5", "D2", 0.24, False),
+    ("B4", "D2", 0.58, True), ("REST", "D2", 0.26, False),
+    # Bar 3: pa-ra-ra -> BOOMMM! (Bm)
+    ("D5", "B1", 0.13, False), ("C#5", "B1", 0.13, False),
+    ("D5", "B1", 0.48, False), ("F#4", "B1", 0.56, True), ("REST", "B1", 0.26, False),
+    # Bar 4: turnaround -> BOOMMM! (E / C#)
+    ("B4", "E2", 0.13, False), ("A4", "E2", 0.13, False),
+    ("B4", "E2", 0.24, False), ("A4", "E2", 0.24, False),
+    ("G#4", "E2", 0.24, False), ("B4", "C#2", 0.24, False), ("A4", "C#2", 0.62, True),
+    # Phrase 2 repeat with big final F# landing BOOMMM!
+    ("C#5", "F#2", 0.13, False), ("B4", "F#2", 0.13, False),
+    ("C#5", "F#2", 0.48, False), ("F#4", "F#2", 0.56, True), ("REST", "F#2", 0.26, False),
+    ("D5", "D2", 0.13, False), ("C#5", "D2", 0.13, False),
+    ("D5", "D2", 0.24, False), ("C#5", "D2", 0.24, False),
+    ("B4", "F#2", 0.72, True),
 ]
 
 
@@ -111,47 +139,74 @@ def _synthesize_final_countdown(
     duration_limit: float | None = None,
     sample_rate: int = SAMPLE_RATE,
 ) -> bytes:
-    """Synthesize a rich multi-harmonic 80s synth-brass entrance riff (16-bit mono PCM)."""
+    """Synthesize polyphonic 80s synth-brass + driving bass & boom kick (16-bit mono PCM)."""
     vol = max(0.05, min(1.0, float(volume)))
     frames = bytearray()
     elapsed = 0.0
+    bass_phase_t = 0.0
 
-    for note_name, dur_s in FINAL_COUNTDOWN_RIFF:
+    for lead_name, bass_name, dur_s, boom_hit in FINAL_COUNTDOWN_RIFF:
         if duration_limit is not None and elapsed >= duration_limit:
             break
         if duration_limit is not None and elapsed + dur_s > duration_limit:
             dur_s = max(0.05, duration_limit - elapsed)
         elapsed += dur_s
 
-        freq = NOTE_HZ[note_name]
+        lead_freq = NOTE_HZ[lead_name]
+        bass_freq = NOTE_HZ[bass_name]
         total = max(1, int(sample_rate * dur_s))
-        attack = max(1, int(sample_rate * 0.018))
-        release = max(1, int(sample_rate * 0.040))
+        attack = max(1, int(sample_rate * 0.016))
+        release = max(1, int(sample_rate * 0.045))
+        kick_samples = int(sample_rate * 0.095)
 
         for i in range(total):
-            if freq <= 0.0:
-                frames.extend(b"\x00\x00")
-                continue
-
-            env = 1.0
-            if i < attack:
-                env = i / attack
-            elif i > total - release:
-                env = max(0.0, (total - i) / release)
-
             t = i / sample_rate
-            # Two slightly detuned brass-like voices (fundamental + 2nd/3rd/5th harmonics)
-            w1 = 2.0 * math.pi * freq * t
-            w2 = 2.0 * math.pi * (freq * 1.004) * t
-            brass = (
-                0.55 * math.sin(w1)
-                + 0.25 * math.sin(2.0 * w1)
-                + 0.14 * math.sin(3.0 * w1)
-                + 0.06 * math.sin(5.0 * w1)
-                + 0.35 * math.sin(w2)
-            )
-            sample = int(max(-32767, min(32767, brass * env * vol * 16500)))
+            total_t = bass_phase_t + t
+
+            lead_sig = 0.0
+            if lead_freq > 0.0:
+                lead_env = 1.0
+                if i < attack:
+                    lead_env = i / attack
+                elif i > total - release:
+                    lead_env = max(0.0, (total - i) / release)
+                w1 = 2.0 * math.pi * lead_freq * t
+                w2 = 2.0 * math.pi * (lead_freq * 1.004) * t
+                brass = (
+                    0.50 * math.sin(w1)
+                    + 0.22 * math.sin(2.0 * w1)
+                    + 0.12 * math.sin(3.0 * w1)
+                    + 0.05 * math.sin(5.0 * w1)
+                    + 0.30 * math.sin(w2)
+                )
+                lead_sig = brass * lead_env * 0.62
+
+            bass_sig = 0.0
+            if bass_freq > 0.0:
+                # Emphasize 2nd/3rd harmonics alongside fundamental so small 4-ohm speakers punch cleanly
+                wb = 2.0 * math.pi * bass_freq * total_t
+                bass_env = min(1.0, i / max(1, int(sample_rate * 0.012)))
+                if not boom_hit and i > total - release:
+                    bass_env *= max(0.35, (total - i) / release)
+                bass_sig = (
+                    0.48 * math.sin(wb)
+                    + 0.58 * math.sin(2.0 * wb)
+                    + 0.26 * math.sin(3.0 * wb)
+                    + 0.10 * math.sin(4.0 * wb)
+                ) * bass_env * 0.52
+
+            kick_sig = 0.0
+            if boom_hit and i < kick_samples:
+                k_frac = i / kick_samples
+                kick_hz = 165.0 - (97.0 * (k_frac ** 0.55))
+                kick_env = math.exp(-5.0 * k_frac)
+                kick_sig = 0.65 * kick_env * math.sin(2.0 * math.pi * kick_hz * t)
+
+            mixed = math.tanh((lead_sig + bass_sig + kick_sig) * 1.15)
+            sample = int(max(-32767, min(32767, mixed * vol * 21000)))
             frames.extend(struct.pack("<h", sample))
+
+        bass_phase_t += dur_s
 
     return bytes(frames)
 

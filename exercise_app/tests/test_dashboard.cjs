@@ -186,15 +186,15 @@ test("Page 1 shows live records and saves reports only for finished sets", async
     assert.ok(byId.get("santi-elbow-camera-sub").wires[0].includes(followerLink.id));
     assert.deepEqual(followerLink.links, ["framing-preview-in"]);
     assert.deepEqual(byId.get("framing-preview-in").wires, [["elbow-show-frame"]]);
-    const follower = (active, exercise = null) => ({
+    const follower = (active, exercise = null, image = "framing-jpeg") => ({
         topic: "/trainerbot/elbow_preview",
         payload: { data: JSON.stringify({ exercise_id: exercise, follow_active: active,
-            image: "framing-jpeg", status: "Tracking" }) }
+            image, status: "Tracking" }) }
     });
-    assert.equal(camera(follower(false)), null);
+    assert.deepEqual(camera(follower(false)), [{ payload: { image: "framing-jpeg", status: "Live Camera · Tracking" } }, null]);
     assert.deepEqual(camera(follower(true)), [{ payload: { image: "framing-jpeg", status: "Auto Framing · Tracking" } }, null]);
     assert.equal(camera(follower(true, "shoulder_abduction")), null);
-    assert.equal(camera(follower(false))[0].reset, true);
+    assert.equal(camera(follower(false, null, "") )[0].reset, true);
     const sample = { image: "jpeg", status: "Tracking", exercise_id: "dip", angle_degrees: 80.37333535678283 };
     const message = value => ({ payload: { data: JSON.stringify(value) } });
     const [image, angle] = camera(message(sample));

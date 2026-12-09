@@ -66,6 +66,22 @@ def _tokenize(lower_text: str) -> list[str]:
     return re.findall(r"[a-z]+", lower_text)
 
 
+def _join_tx_chunks(chunks: list[str]) -> str:
+    """Join streaming transcription fragments into a clean sentence without double spaces."""
+    out = ""
+    for raw in chunks:
+        if not raw or not raw.strip():
+            continue
+        if not out:
+            out = raw.lstrip()
+            continue
+        if out[-1].isspace() or raw[0].isspace() or raw[0] in ",.!?;:'\"%)]":
+            out += raw
+        else:
+            out += " " + raw
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def _matches_stop_word(lower_text: str, tokens: list[str]) -> bool:
     return any(tok in STOP_WORDS for tok in tokens)
 
@@ -151,6 +167,13 @@ class GeminiLiveNode(Node):
         self._last_offline_stop = 0.0
         self._last_partial = ""
         self._pending_audio: list[bytes] = []
+        self._input_tx_buf: list[str] = []
+        self._output_tx_buf: list[str] = []
+        self._pending_output_tx: list[str] = []
+        self._last_input_tx_time = 0.0
+        self._stop_fired_this_turn = False
+        self._wake_fired_this_turn = False
+        self._cmd_fired_this_turn: str | None = None
         self._gemini_online = False
         self._gemini_configured = bool(cloud_requested and HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
         self._vosk_lock = threading.Lock()
@@ -263,6 +286,8 @@ class GeminiLiveNode(Node):
             if self._latest_telemetry is not None:
                 text = f"{text} [ANONYMIZED_TELEMETRY] {json.dumps(self._latest_telemetry)}"
             now = time.monotonic()
+            self._output_tx_buf.clear()
+            self._pending_output_tx.clear()
             self._prompt_active_until = now + 35.0
             self._reply_allowed_until = now + 35.0
             self.get_logger().info("Sending dashboard prompt to Gemini Live.")
@@ -407,11 +432,25 @@ class GeminiLiveNode(Node):
 
             if getattr(content, "interrupted", False) is True:
                 self._pending_audio.clear()
+                self._pending_output_tx.clear()
+                self._output_tx_buf.clear()
                 self.interrupt_pub.publish(Bool(data=True))
 
             in_tx = getattr(content, "input_transcription", None)
-            if in_tx and getattr(in_tx, "text", None):
-                self._handle_transcript(in_tx.text.strip(), is_offline=False)
+            if in_tx and getattr(in_tx, "text", None) and in_tx.text.strip():
+                now = time.monotonic()
+                if (now - self._last_input_tx_time) > 2.5:
+                    self._input_tx_buf.clear()
+                    self._stop_fired_this_turn = False
+                    self._wake_fired_this_turn = False
+                    self._cmd_fired_this_turn = None
+                self._last_input_tx_time = now
+                self._input_tx_buf.append(str(in_tx.text))
+                self._handle_transcript(
+                    _join_tx_chunks(self._input_tx_buf),
+                    is_offline=False,
+                    streaming=True,
+                )
 
             reply_allowed = time.monotonic() <= self._reply_allowed_until
 
@@ -429,39 +468,65 @@ class GeminiLiveNode(Node):
                             self._pending_audio.append(bytes(inline.data))
 
             out_tx = getattr(content, "output_transcription", None)
-            if reply_allowed and out_tx and getattr(out_tx, "text", None):
-                self.coach_msg_pub.publish(String(data=out_tx.text.strip()))
+            if out_tx and getattr(out_tx, "text", None) and out_tx.text.strip():
+                raw_out = str(out_tx.text)
+                if reply_allowed:
+                    if self._pending_output_tx:
+                        self._output_tx_buf.extend(self._pending_output_tx)
+                        self._pending_output_tx.clear()
+                    self._output_tx_buf.append(raw_out)
+                    joined_reply = _join_tx_chunks(self._output_tx_buf)
+                    if joined_reply:
+                        self.coach_msg_pub.publish(String(data=joined_reply))
+                elif len(self._pending_output_tx) < 40:
+                    self._pending_output_tx.append(raw_out)
 
             if getattr(content, "turn_complete", False) is True:
                 self._pending_audio.clear()
+                self._pending_output_tx.clear()
+                self._output_tx_buf.clear()
+                self._input_tx_buf.clear()
+                self._stop_fired_this_turn = False
+                self._wake_fired_this_turn = False
+                self._cmd_fired_this_turn = None
 
-    def _handle_transcript(self, transcript: str, is_offline: bool = False):
+    def _handle_transcript(self, transcript: str, is_offline: bool = False, streaming: bool = False):
         if not transcript:
             return
         prefix = "Offline voice" if is_offline else "User voice"
-        self.get_logger().info(f"{prefix} transcript: {transcript}")
+        if not streaming:
+            self.get_logger().info(f"{prefix} transcript: {transcript}")
         lower_tx = transcript.lower()
         tokens = _tokenize(lower_tx)
 
         if _matches_stop_word(lower_tx, tokens):
             # Priority 1: immediate stop before any wake/reply handling
-            if is_offline:
-                self._last_offline_stop = time.monotonic()
-            self._pending_audio.clear()
-            self._reply_allowed_until = 0.0
-            self.interrupt_pub.publish(Bool(data=True))
-            self.follow_pub.publish(Bool(data=False))
-            self.voice_cmd_pub.publish(String(data="stop"))
+            if not (streaming and self._stop_fired_this_turn):
+                if streaming:
+                    self._stop_fired_this_turn = True
+                if is_offline:
+                    self._last_offline_stop = time.monotonic()
+                self._pending_audio.clear()
+                self._pending_output_tx.clear()
+                self._output_tx_buf.clear()
+                self._reply_allowed_until = 0.0
+                self.interrupt_pub.publish(Bool(data=True))
+                self.follow_pub.publish(Bool(data=False))
+                self.voice_cmd_pub.publish(String(data="stop"))
+                self.get_logger().info(f"{prefix} PRIORITY STOP triggered: {transcript}")
             self.user_transcript_pub.publish(String(data=f"[STOP] {transcript}"))
-            self.get_logger().info("Mic PRIORITY STOP triggered!")
             return
 
         if _matches_wake_word(lower_tx, tokens) or any(w in tokens for w in ("pain", "help")):
             # Priority 2: wake word or pain/help
             now = time.monotonic()
-            if (now - self._last_wake_chime) > 3.0:
-                self._last_wake_chime = now
-                self.sound_pub.publish(String(data="wake"))
+            if not (streaming and self._wake_fired_this_turn):
+                if streaming:
+                    self._wake_fired_this_turn = True
+                self.get_logger().info(f"{prefix} transcript: {transcript}")
+                if (now - self._last_wake_chime) > 3.0:
+                    self._last_wake_chime = now
+                    self.sound_pub.publish(String(data="wake"))
             if not is_offline:
                 self._reply_allowed_until = now + 25.0
                 for buffered in self._pending_audio:
@@ -469,8 +534,14 @@ class GeminiLiveNode(Node):
                     out_msg.data = list(buffered)
                     self.audio_out_pub.publish(out_msg)
                 self._pending_audio.clear()
+                if self._pending_output_tx:
+                    self._output_tx_buf.extend(self._pending_output_tx)
+                    self._pending_output_tx.clear()
+                    joined_reply = _join_tx_chunks(self._output_tx_buf)
+                    if joined_reply:
+                        self.coach_msg_pub.publish(String(data=joined_reply))
             self.user_transcript_pub.publish(String(data=f"[WAKE] {transcript}"))
-            matched = self._detect_voice_commands(lower_tx, tokens)
+            matched = self._detect_voice_commands(lower_tx, tokens, streaming=streaming)
             if is_offline and not matched:
                 prompt_msg = (
                     "I am listening in offline lab mode. "
@@ -481,11 +552,15 @@ class GeminiLiveNode(Node):
             return
 
         self.user_transcript_pub.publish(String(data=transcript))
-        self._detect_voice_commands(lower_tx, tokens)
+        self._detect_voice_commands(lower_tx, tokens, streaming=streaming)
 
-    def _detect_voice_commands(self, lower_text: str, tokens: list[str]) -> str | None:
+    def _detect_voice_commands(self, lower_text: str, tokens: list[str], streaming: bool = False) -> str | None:
         cmd = "stop" if _matches_stop_word(lower_text, tokens) else command_from_words(tokens)
         if cmd:
+            if streaming and cmd == self._cmd_fired_this_turn:
+                return cmd
+            if streaming:
+                self._cmd_fired_this_turn = cmd
             self.get_logger().info(f"Voice command detected -> /trainerbot/voice_command: {cmd}")
             self.voice_cmd_pub.publish(String(data=cmd))
         return cmd
