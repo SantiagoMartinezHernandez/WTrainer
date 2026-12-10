@@ -79,7 +79,7 @@ def generate_launch_description():
         parameters=[{
             "servo_type": LaunchConfiguration("servo_type"),
             "gpio_pin": LaunchConfiguration("gpio_pin"),
-            "max_deg_per_sec": 45.0,
+            "max_deg_per_sec": 25.0,
         }],
     )
 

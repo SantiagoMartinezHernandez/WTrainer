@@ -61,11 +61,11 @@ class RobotPIDControllerNode(Node):
         self.declare_parameter("min_manual_safety_dist", 0.25)
         self.declare_parameter("target_shoulder_width_min", 0.16)
         self.declare_parameter("target_shoulder_width_max", 0.28)
-        self.declare_parameter("y_grid_min", 0.38)
-        self.declare_parameter("y_grid_max", 0.62)
-        self.declare_parameter("tilt_cooldown_sec", 0.06)
-        self.declare_parameter("tilt_step_gain", 22.0)
-        self.declare_parameter("tilt_max_step_deg", 2.5)
+        self.declare_parameter("y_grid_min", 0.40)
+        self.declare_parameter("y_grid_max", 0.60)
+        self.declare_parameter("tilt_cooldown_sec", 0.08)
+        self.declare_parameter("tilt_step_gain", 16.0)
+        self.declare_parameter("tilt_max_step_deg", 1.5)
         self.declare_parameter("watchdog_timeout_sec", 1.8)
 
         self.follow_request_until = (time.monotonic() + FOLLOW_DISCOVERY_SECONDS
@@ -111,6 +111,7 @@ class RobotPIDControllerNode(Node):
         self.person_detected = False
         self.target_mid_x = None
         self.target_mid_y = None
+        self._filtered_mid_y = None
         self.target_shoulder_width = None
         self.target_half_span = math.radians(10.0)
         self.last_obs_time = 0.0
@@ -259,7 +260,8 @@ class RobotPIDControllerNode(Node):
         """Manual UI camera tilt nudge (+up / -down degrees) on /trainerbot/camera_tilt_step."""
         step_deg = max(-20.0, min(20.0, float(msg.data)))
         self.current_tilt = max(-45.0, min(45.0, self.current_tilt + step_deg))
-        self._last_tilt_time = time.monotonic() + 1.5
+        self._filtered_mid_y = None
+        self._last_tilt_time = time.monotonic() + 2.0
         desired_tilt = float(self.current_tilt + self.tilt_offset_deg)
         self._last_published_tilt = desired_tilt
         self.tilt_pub.publish(Float32(data=desired_tilt))
@@ -274,6 +276,7 @@ class RobotPIDControllerNode(Node):
                 self.active_session_id = session_id
                 self.person_detected = False
                 self.target_mid_x = self.person_distance = None
+                self._filtered_mid_y = None
                 self.manual_until = 0.0
                 self.yaw_pid.reset()
                 self.dist_pid.reset()
@@ -304,11 +307,15 @@ class RobotPIDControllerNode(Node):
 
         if not detected:
             self.person_distance = None
+            self._filtered_mid_y = None
             self.tilt_pid.reset()
             return
 
         mid_x = float(obs["mid_x"])
-        mid_y = float(obs["mid_y"])
+        raw_mid_y = float(obs["mid_y"])
+        prev_mid_y = getattr(self, "_filtered_mid_y", None)
+        mid_y = raw_mid_y if prev_mid_y is None else (0.25 * raw_mid_y + 0.75 * prev_mid_y)
+        self._filtered_mid_y = mid_y
         shoulder_w = float(obs.get("shoulder_width", 0.2))
 
         self.target_mid_x = mid_x

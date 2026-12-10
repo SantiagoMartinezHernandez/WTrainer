@@ -7,6 +7,7 @@ Applies EMA target filtering + slew-rate limiting for silky-smooth Y-axis motion
 """
 
 import glob
+import math
 import os
 import time
 
@@ -30,6 +31,30 @@ def _angle_to_duty_ns(angle_deg: float, min_angle: float = -45.0, max_angle: flo
     return int(round(1_000_000 + frac * 1_000_000))
 
 
+def _step_trapezoidal(
+    current: float,
+    velocity: float,
+    target: float,
+    max_speed: float,
+    max_accel: float,
+    dt: float,
+) -> tuple[float, float]:
+    """Advance one acceleration-limited trapezoidal motion step toward `target`."""
+    err = target - current
+    if abs(err) <= 0.08 and abs(velocity) <= max_accel * dt * 1.5:
+        return target, 0.0
+    direction = 1.0 if err > 0.0 else -1.0
+    v_brake = math.sqrt(2.0 * max_accel * abs(err))
+    v_desired = direction * min(max_speed, v_brake)
+    max_dv = max_accel * dt
+    dv = max(-max_dv, min(max_dv, v_desired - velocity))
+    new_vel = velocity + dv
+    new_pos = current + new_vel * dt
+    if (err > 0.0 and new_pos >= target) or (err < 0.0 and new_pos <= target):
+        return target, 0.0
+    return new_pos, new_vel
+
+
 class _SysfsHwPwm:
     """Zero-jitter Linux sysfs hardware PWM channel driver (/sys/class/pwm/pwmchip*/pwm0)."""
 
@@ -40,17 +65,24 @@ class _SysfsHwPwm:
         self.max_angle = max_angle
         self._chan_dir = None
         self._enabled = False
+        reasons: list[str] = []
 
-        for chip_dir in sorted(glob.glob("/sys/class/pwm/pwmchip*")):
+        chips = sorted(glob.glob("/sys/class/pwm/pwmchip*"))
+        if not chips:
+            raise RuntimeError("No /sys/class/pwm/pwmchip* present (overlay missing or reboot needed)")
+
+        for chip_dir in chips:
             chan_dir = os.path.join(chip_dir, "pwm0")
             if not os.path.isdir(chan_dir):
                 export_path = os.path.join(chip_dir, "export")
                 if not os.access(export_path, os.W_OK):
+                    reasons.append(f"{chip_dir}: export not writable")
                     continue
                 try:
                     with open(export_path, "w", encoding="ascii") as fh:
                         fh.write("0")
-                except OSError:
+                except OSError as exc:
+                    reasons.append(f"{chip_dir}: export failed ({exc})")
                     continue
                 for _ in range(10):
                     if os.path.isdir(chan_dir):
@@ -60,10 +92,14 @@ class _SysfsHwPwm:
             enable_path = os.path.join(chan_dir, "enable")
             period_path = os.path.join(chan_dir, "period")
             if not (os.path.isdir(chan_dir) and os.access(duty_path, os.W_OK) and os.access(enable_path, os.W_OK)):
+                reasons.append(f"{chan_dir}: duty_cycle/enable not writable")
                 continue
             try:
-                with open(enable_path, "w", encoding="ascii") as fh:
-                    fh.write("0")
+                with open(enable_path, "r", encoding="ascii") as fh:
+                    cur_enable = fh.read().strip()
+                if cur_enable == "1":
+                    with open(enable_path, "w", encoding="ascii") as fh:
+                        fh.write("0")
                 with open(period_path, "w", encoding="ascii") as fh:
                     fh.write(str(self.PERIOD_NS))
                 with open(duty_path, "w", encoding="ascii") as fh:
@@ -73,9 +109,10 @@ class _SysfsHwPwm:
                 self._chan_dir = chan_dir
                 self._enabled = True
                 return
-            except OSError:
+            except OSError as exc:
+                reasons.append(f"{chan_dir}: sysfs write failed ({exc})")
                 continue
-        raise RuntimeError("No writable /sys/class/pwm/pwmchip*/pwm0 hardware PWM device found")
+        raise RuntimeError("; ".join(reasons) or "No writable /sys/class/pwm/pwmchip*/pwm0 device found")
 
     def set_angle(self, angle_deg: float) -> None:
         if not self._chan_dir:
@@ -123,9 +160,10 @@ class SmoothServoNode(Node):
         self.declare_parameter("min_angle", -45.0)
         self.declare_parameter("max_angle", 45.0)
         self.declare_parameter("invert_direction", False)
-        self.declare_parameter("max_deg_per_sec", 45.0)      # Smooth continuous slew rate limit
-        self.declare_parameter("smooth_alpha", 0.25)         # Responsive EMA smoothing factor
-        self.declare_parameter("detach_after_sec", 0.85)     # Detach PWM only once truly idle
+        self.declare_parameter("max_deg_per_sec", 25.0)       # Smooth glide speed limit
+        self.declare_parameter("max_accel_deg_per_sec2", 65.0) # Trapezoidal acceleration limit
+        self.declare_parameter("smooth_alpha", 0.25)          # EMA setpoint smoothing
+        self.declare_parameter("detach_after_sec", 0.65)      # Detach PWM once settled
         self.declare_parameter("startup_selftest", True)
         self.declare_parameter("selftest_angle_deg", 25.0)
 
@@ -141,6 +179,7 @@ class SmoothServoNode(Node):
         self.max_angle = float(self.get_parameter("max_angle").value)
         self.invert = bool(self.get_parameter("invert_direction").value)
         self.max_deg_per_sec = max(5.0, float(self.get_parameter("max_deg_per_sec").value))
+        self.max_accel = max(10.0, float(self.get_parameter("max_accel_deg_per_sec2").value))
         self.smooth_alpha = max(0.05, min(1.0, float(self.get_parameter("smooth_alpha").value)))
         self.detach_after_sec = max(0.05, float(self.get_parameter("detach_after_sec").value))
         self.startup_selftest = bool(self.get_parameter("startup_selftest").value)
@@ -149,6 +188,7 @@ class SmoothServoNode(Node):
         self.target_angle = 0.0
         self.filtered_target = 0.0
         self.current_angle = 0.0
+        self.current_velocity = 0.0
         self.last_written_angle = None
 
         self.backend = "simulated"
@@ -164,7 +204,7 @@ class SmoothServoNode(Node):
         self._packet_handler = None
 
         self._init_hardware()
-        self._min_write_interval = 0.08 if self._is_software_pwm else 0.018
+        self._min_write_interval = 0.04 if self._is_software_pwm else 0.018
 
         selftest_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -325,7 +365,7 @@ class SmoothServoNode(Node):
             if abs(self.current_angle - self.target_angle) <= 1.0:
                 if self._selftest_hold_started is None:
                     self._selftest_hold_started = now
-                elif (now - self._selftest_hold_started) >= (0.55 if self._is_software_pwm else 0.25):
+                elif (now - self._selftest_hold_started) >= 0.25:
                     down_angle = max(self.min_angle, min(self.max_angle, -self.selftest_angle_deg))
                     self.target_angle = -down_angle if self.invert else down_angle
                     self._selftest_phase = "DOWN"
@@ -334,18 +374,12 @@ class SmoothServoNode(Node):
             if abs(self.current_angle - self.target_angle) <= 1.0:
                 if self._selftest_hold_started is None:
                     self._selftest_hold_started = now
-                elif (now - self._selftest_hold_started) >= (0.55 if self._is_software_pwm else 0.25):
+                elif (now - self._selftest_hold_started) >= 0.25:
                     self.target_angle = 0.0
                     self._selftest_phase = "CENTER"
                     self._selftest_hold_started = None
         elif self._selftest_phase == "CENTER":
             if abs(self.current_angle - self.target_angle) <= 1.0:
-                if self._is_software_pwm:
-                    if self._selftest_hold_started is None:
-                        self._selftest_hold_started = now
-                        return
-                    if (now - self._selftest_hold_started) < 0.55:
-                        return
                 self._selftest_phase = "DONE"
                 self.get_logger().info("Servo startup self-test complete.")
                 self.selftest_done_pub.publish(Bool(data=True))
@@ -363,54 +397,49 @@ class SmoothServoNode(Node):
         self._advance_selftest()
         now = time.monotonic()
 
-        # Software PWM on Pi jitters whenever updates stair-step at high rate; send the
-        # target angle ONCE so the servo glides in one continuous stroke, then detach cleanly.
-        if self._is_software_pwm and self.backend == "pwm":
-            if self.last_written_angle is None or abs(self.target_angle - self.last_written_angle) >= 0.4:
-                self.current_angle = self.target_angle
-                self.filtered_target = self.target_angle
-                self._write_hardware(self.current_angle)
-                self.last_written_angle = self.current_angle
-                self._last_write_time = now
-            elif self._selftest_phase == "DONE" and not self._pwm_detached:
-                if self._settled_since is None:
-                    self._settled_since = now
-                elif (now - self._settled_since) >= 0.45:
-                    self._detach_pwm()
-                    self._pwm_detached = True
-            return
-
-        # Hardware PWM / Dynamixel: silky 50 Hz EMA + slew-rate interpolation
+        # 1. EMA setpoint smoothing + gentle acceleration-limited trapezoidal ramp
         self.filtered_target = (
             self.smooth_alpha * self.target_angle
             + (1.0 - self.smooth_alpha) * self.filtered_target
         )
+        calibrating = self._selftest_phase != "DONE"
+        active_slew = min(self.max_deg_per_sec, 18.0) if calibrating else self.max_deg_per_sec
+        active_accel = min(self.max_accel, 40.0) if calibrating else self.max_accel
 
-        active_slew = min(self.max_deg_per_sec, 25.0) if self._selftest_phase != "DONE" else self.max_deg_per_sec
-        max_step = active_slew * self.dt
-        diff = self.filtered_target - self.current_angle
-        if abs(diff) <= 0.15:
-            if (
-                self._selftest_phase == "DONE"
-                and self.backend == "pwm"
-                and abs(self.target_angle - self.current_angle) <= 0.35
-            ):
-                if self._settled_since is None:
-                    self._settled_since = now
-                elif not self._pwm_detached and (now - self._settled_since) >= self.detach_after_sec:
-                    self._detach_pwm()
-                    self._pwm_detached = True
-            return
+        self.current_angle, self.current_velocity = _step_trapezoidal(
+            self.current_angle,
+            self.current_velocity,
+            self.filtered_target,
+            active_slew,
+            active_accel,
+            self.dt,
+        )
 
-        step = max(-max_step, min(max_step, diff))
-        self.current_angle += step
-
-        if (now - self._last_write_time) >= self._min_write_interval and (
-            self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= 0.15
+        settled = abs(self.target_angle - self.current_angle) <= 0.25 and abs(self.current_velocity) < 0.5
+        min_step = 0.35 if self._is_software_pwm else 0.12
+        should_flush_final = (
+            settled
+            and self.last_written_angle is not None
+            and abs(self.target_angle - self.last_written_angle) >= 0.15
+        )
+        if should_flush_final or (
+            (now - self._last_write_time) >= self._min_write_interval
+            and (self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= min_step)
         ):
-            self._write_hardware(self.current_angle)
-            self.last_written_angle = self.current_angle
+            write_pos = self.target_angle if should_flush_final else self.current_angle
+            self._write_hardware(write_pos)
+            self.last_written_angle = write_pos
             self._last_write_time = now
+
+        if settled and self._selftest_phase == "DONE" and self.backend == "pwm":
+            detach_wait = 0.50 if self._is_software_pwm else self.detach_after_sec
+            if self._settled_since is None:
+                self._settled_since = now
+            elif not self._pwm_detached and (now - self._settled_since) >= detach_wait:
+                self._detach_pwm()
+                self._pwm_detached = True
+        else:
+            self._settled_since = None
 
     def _write_hardware(self, angle_deg: float):
         self._pwm_detached = False
