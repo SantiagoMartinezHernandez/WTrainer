@@ -57,6 +57,8 @@ class MicNode(Node):
         self.declare_parameter("echo_holdoff_sec", 0.15)
         self.declare_parameter("start_active", False)
         self.declare_parameter("software_gain", 6.0)
+        self.declare_parameter("allow_barge_in", True)
+        self.declare_parameter("barge_in_raw_peak", 650)
 
         requested_dev = str(self.get_parameter("alsa_device").value)
         self.alsa_device = _resolve_alsa_device(requested_dev)
@@ -65,16 +67,20 @@ class MicNode(Node):
         self.echo_holdoff_sec = float(self.get_parameter("echo_holdoff_sec").value)
         self.mic_active = bool(self.get_parameter("start_active").value)
         self.software_gain = max(1.0, min(32.0, float(self.get_parameter("software_gain").value)))
+        self.allow_barge_in = bool(self.get_parameter("allow_barge_in").value)
+        self.barge_in_raw_peak = max(250, int(self.get_parameter("barge_in_raw_peak").value))
 
         # 2 bytes per S16_LE mono sample
         self.chunk_bytes = int(self.sample_rate * 2 * (self.chunk_ms / 1000.0))
         self.speaker_busy = False
         self.last_speaker_busy_time = 0.0
+        self._barge_streak = 0
         self._stop_event = threading.Event()
         self._arecord_proc = None
         self._logged_first_chunk = False
 
         self.audio_pub = self.create_publisher(UInt8MultiArray, "/trainerbot/audio_in", 20)
+        self.interrupt_pub = self.create_publisher(Bool, "/trainerbot/audio_interrupt", 10)
         self.create_subscription(Bool, "/trainerbot/speaker_busy", self._on_speaker_busy, 10)
         self.create_subscription(Bool, "/trainerbot/mic_active", self._on_mic_active, 10)
 
@@ -119,40 +125,58 @@ class MicNode(Node):
                                 throttle_duration_sec=5.0,
                             )
                         break
-                    # Gate during playback + short echo tail
+                    # Gate during playback + short echo tail unless strong human barge-in speech arrives
                     in_echo_tail = (time.monotonic() - self.last_speaker_busy_time) < self.echo_holdoff_sec
-                    if not self.mic_active or self.speaker_busy or in_echo_tail:
+                    if not self.mic_active:
+                        self._barge_streak = 0
                         continue
+                    usable = len(data) - (len(data) % 2)
+                    if usable < 2:
+                        continue
+                    pcm = array.array("h")
+                    pcm.frombytes(data[:usable])
+                    raw_peak = max((abs(s) for s in pcm), default=0)
+
+                    if self.speaker_busy or in_echo_tail:
+                        if self.allow_barge_in and raw_peak >= self.barge_in_raw_peak:
+                            self._barge_streak += 1
+                            if self._barge_streak < 2:
+                                continue
+                            self.get_logger().info(
+                                f"Barge-in speech detected (raw_peak={raw_peak}) -> interrupting speaker!"
+                            )
+                            self.interrupt_pub.publish(Bool(data=True))
+                            self.speaker_busy = False
+                            self._barge_streak = 0
+                        else:
+                            self._barge_streak = 0
+                            continue
+                    else:
+                        self._barge_streak = 0
+
                     if not self._logged_first_chunk:
                         self._logged_first_chunk = True
                         self.get_logger().info(
                             f"Streaming microphone audio ({self.alsa_device}) to /trainerbot/audio_in."
                         )
-                    if len(data) >= 2:
-                        usable = len(data) - (len(data) % 2)
-                        pcm = array.array("h")
-                        pcm.frombytes(data[:usable])
-                        raw_peak = max((abs(s) for s in pcm), default=0)
-                        # Soft AGC: lift speech (peak >= 190) to ~14000 without blasting quiet room floor (~75-135)
-                        gain = (
-                            max(self.software_gain, min(28.0, 14000.0 / raw_peak))
-                            if raw_peak >= 190
-                            else self.software_gain
-                        )
-                        out_peak = 0
-                        for idx, sample in enumerate(pcm):
-                            scaled = int(sample * gain)
-                            clamped = 32767 if scaled > 32767 else (-32768 if scaled < -32768 else scaled)
-                            pcm[idx] = clamped
-                            if abs(clamped) > out_peak:
-                                out_peak = abs(clamped)
-                        out_bytes = pcm.tobytes()
-                        self.get_logger().info(
-                            f"Mic audio active (raw_peak={raw_peak}, agc={gain:.1f}x, out_peak={out_peak})",
-                            throttle_duration_sec=8.0,
-                        )
-                    else:
-                        out_bytes = data
+                    # Soft AGC: lift speech (peak >= 190) to ~14000 without blasting quiet room floor (~75-135)
+                    gain = (
+                        max(self.software_gain, min(28.0, 14000.0 / raw_peak))
+                        if raw_peak >= 190
+                        else self.software_gain
+                    )
+                    out_peak = 0
+                    for idx, sample in enumerate(pcm):
+                        scaled = int(sample * gain)
+                        clamped = 32767 if scaled > 32767 else (-32768 if scaled < -32768 else scaled)
+                        pcm[idx] = clamped
+                        if abs(clamped) > out_peak:
+                            out_peak = abs(clamped)
+                    out_bytes = pcm.tobytes()
+                    self.get_logger().info(
+                        f"Mic audio active (raw_peak={raw_peak}, agc={gain:.1f}x, out_peak={out_peak})",
+                        throttle_duration_sec=8.0,
+                    )
                     msg = UInt8MultiArray()
                     msg.data = list(out_bytes)
                     self.audio_pub.publish(msg)

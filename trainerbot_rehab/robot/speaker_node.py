@@ -59,6 +59,7 @@ CHIMES = {
     "victory": [(523.25, 0.11), (659.25, 0.11), (783.99, 0.11), (1046.50, 0.28)],
     "rep_complete": [(659.25, 0.09), (880.0, 0.16)],
     "wake": [(587.33, 0.08), (880.0, 0.14)],
+    "ai_turn": [(659.25, 0.045), (880.0, 0.055)],
     "warning": [(440.0, 0.14), (0.0, 0.06), (392.0, 0.18)],
     "stop": [(523.25, 0.10), (349.23, 0.18)],
 }
@@ -233,10 +234,15 @@ class SpeakerNode(Node):
     def _on_interrupt(self, msg: Bool):
         if not msg.data:
             return
-        # Clear pending audio chunks and terminate active aplay stream
+        # Clear pending audio chunks and queued TTS phrases, then stop active aplay stream
         while not self._pcm_queue.empty():
             try:
                 self._pcm_queue.get_nowait()
+            except queue.Empty:
+                break
+        while not self._tts_queue.empty():
+            try:
+                self._tts_queue.get_nowait()
             except queue.Empty:
                 break
         with self._aplay_lock:

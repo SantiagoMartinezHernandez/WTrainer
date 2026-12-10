@@ -158,7 +158,9 @@ class GeminiLiveNode(Node):
         self.follow_pub = self.create_publisher(Bool, "/trainerbot/follow_enable", 10)
         self.tts_pub = self.create_publisher(String, "/trainerbot/tts_text", 10)
         self.gemini_online_pub = self.create_publisher(Bool, "/trainerbot/gemini_online", online_qos)
+        self.ai_state_pub = self.create_publisher(String, "/trainerbot/ai_state", online_qos)
         self.gemini_online_pub.publish(Bool(data=False))
+        self.ai_state_pub.publish(String(data="offline"))
 
         # Subscriptions
         self.create_subscription(UInt8MultiArray, "/trainerbot/audio_in", self._on_audio_in, 50)
@@ -190,6 +192,9 @@ class GeminiLiveNode(Node):
         self._wake_fired_this_turn = False
         self._cmd_fired_this_turn: str | None = None
         self._pending_exercise: str | None = None
+        self._resumption_handle: str | None = None
+        self._quota_limited = False
+        self._ai_speaking = False
         self._gemini_online = False
         self._gemini_configured = bool(cloud_requested and HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
         self._vosk_lock = threading.Lock()
@@ -237,21 +242,36 @@ class GeminiLiveNode(Node):
     def _should_be_connected(self) -> bool:
         return self._mic_active or (time.monotonic() < self._prompt_active_until)
 
+    def _set_ai_state(self, state: str):
+        self.ai_state_pub.publish(String(data=state))
+
     def _on_mic_active(self, msg: Bool):
         active = bool(msg.data)
         self._mic_active = active
         self._last_partial = ""
         if active:
+            if self._gemini_configured and not self._quota_limited:
+                # Fresh explicit mic toggle resets transient network backoff/cooldown
+                self._cooldown_until = 0.0
+                self._backoff_sec = 2.0
             if self._gemini_online:
                 status = "Mic ON — listening (Gemini Live)"
+                self._set_ai_state("listening")
             elif self._gemini_configured and time.monotonic() >= self._cooldown_until:
                 status = "Mic ON — connecting Gemini Live..."
+                self._set_ai_state("connecting")
             elif self._vosk_recognizer is not None:
                 status = "Mic ON — listening (Offline Vosk)"
+                self._set_ai_state("offline")
             else:
                 status = "Mic ON — offline STT not installed"
+                self._set_ai_state("offline")
         else:
             status = "Mic MUTED"
+            self._ai_speaking = False
+            if self._gemini_online:
+                self._enqueue("audio_end", True)
+            self._set_ai_state("idle" if self._gemini_configured else "offline")
             if self._vosk_recognizer is not None:
                 with self._vosk_lock:
                     self._vosk_recognizer.Reset()
@@ -292,6 +312,10 @@ class GeminiLiveNode(Node):
                             self._last_partial = ""
                             self._vosk_recognizer.Reset()
                             self._handle_transcript(partial, is_offline=True)
+                        elif _matches_wake_word(p_lower, p_tokens) and (now - self._last_wake_chime) > 3.0:
+                            self._last_wake_chime = now
+                            self.sound_pub.publish(String(data="wake"))
+                            self.user_transcript_pub.publish(String(data=f"[WAKE] {partial}"))
                         elif partial_cmd and (partial_cmd != self._last_offline_cmd or (now - self._last_offline_cmd_time) > 1.8):
                             self._last_offline_cmd = partial_cmd
                             self._last_offline_cmd_time = now
@@ -339,16 +363,25 @@ class GeminiLiveNode(Node):
     def _run_async_loop(self):
         asyncio.run(self._session_manager())
 
+    def _build_live_config(self):
+        cfg_kwargs = {
+            "response_modalities": [types.Modality.AUDIO],
+            "input_audio_transcription": types.AudioTranscriptionConfig(),
+            "output_audio_transcription": types.AudioTranscriptionConfig(),
+            "system_instruction": types.Content(parts=[types.Part(text=SYSTEM_INSTRUCTION)]),
+        }
+        if hasattr(types, "SessionResumptionConfig"):
+            cfg_kwargs["session_resumption"] = types.SessionResumptionConfig(
+                handle=self._resumption_handle
+            )
+        if hasattr(types, "ContextWindowCompressionConfig") and hasattr(types, "SlidingWindow"):
+            cfg_kwargs["context_window_compression"] = types.ContextWindowCompressionConfig(
+                sliding_window=types.SlidingWindow()
+            )
+        return types.LiveConnectConfig(**cfg_kwargs)
+
     async def _session_manager(self):
         client = genai.Client(api_key=self.api_key, http_options={"api_version": "v1beta"})
-        config = types.LiveConnectConfig(
-            response_modalities=[types.Modality.AUDIO],
-            input_audio_transcription=types.AudioTranscriptionConfig(),
-            output_audio_transcription=types.AudioTranscriptionConfig(),
-            system_instruction=types.Content(
-                parts=[types.Part(text=SYSTEM_INSTRUCTION)]
-            ),
-        )
 
         while not self._stop_event.is_set():
             if not self._should_be_connected():
@@ -366,7 +399,9 @@ class GeminiLiveNode(Node):
             if len(self._connect_timestamps) >= 6:
                 self._cooldown_until = now + 60.0
                 self._gemini_online = False
+                self._ai_speaking = False
                 self.gemini_online_pub.publish(Bool(data=False))
+                self._set_ai_state("offline")
                 self.get_logger().warn(
                     "Gemini reconnect limit reached (6 attempts / 5 min) — 60s quota cooldown, using Offline Vosk."
                 )
@@ -379,10 +414,15 @@ class GeminiLiveNode(Node):
             self._connect_timestamps.append(now)
             connect_started = now
             try:
+                config = self._build_live_config()
                 async with client.aio.live.connect(model=self.model, config=config) as session:
                     self._gemini_online = True
+                    self._quota_limited = False
                     self.gemini_online_pub.publish(Bool(data=True))
-                    self.get_logger().info(f"Connected to Gemini Live session ({self.model}).")
+                    self._set_ai_state("listening" if self._mic_active else "idle")
+                    self.get_logger().info(
+                        f"Connected to Gemini Live session ({self.model}, resumed={self._resumption_handle is not None})."
+                    )
                     if self._mic_active:
                         self.user_transcript_pub.publish(
                             String(data="Mic ON — listening (Gemini Live)")
@@ -394,19 +434,26 @@ class GeminiLiveNode(Node):
                     )
                     for task in pending:
                         task.cancel()
+                    for task in done:
+                        exc = task.exception()
+                        if exc is not None:
+                            raise exc
                     if (time.monotonic() - connect_started) >= 10.0:
                         self._backoff_sec = 2.0
             except Exception as exc:
                 err_lower = str(exc).lower()
                 if any(tok in err_lower for tok in ("429", "quota", "resource_exhausted", "rate")):
+                    self._quota_limited = True
                     self._cooldown_until = time.monotonic() + 60.0
                     self.gemini_online_pub.publish(Bool(data=False))
+                    self._set_ai_state("offline")
                     self.get_logger().warn(f"Gemini quota/rate limit — 60s cooldown: {exc}")
                     self.user_transcript_pub.publish(
                         String(data="Gemini quota cooldown (60s) — using Offline Vosk")
                     )
                 else:
                     self.gemini_online_pub.publish(Bool(data=False))
+                    self._set_ai_state("offline")
                     self.get_logger().warn(
                         f"Gemini Live disconnected (retrying in {self._backoff_sec:.0f}s): {exc}"
                     )
@@ -416,12 +463,14 @@ class GeminiLiveNode(Node):
                         slept += 0.5
                     self._backoff_sec = min(30.0, self._backoff_sec * 2.0)
             finally:
+                self._ai_speaking = False
                 if self._gemini_online:
                     self._gemini_online = False
                     if (time.monotonic() - connect_started) >= 10.0:
                         self._backoff_sec = 2.0
                     if not self._should_be_connected():
                         self.gemini_online_pub.publish(Bool(data=True))
+                        self._set_ai_state("idle")
 
     async def _send_loop(self, session):
         loop = asyncio.get_running_loop()
@@ -439,74 +488,106 @@ class GeminiLiveNode(Node):
                 )
             elif kind == "text":
                 await session.send_realtime_input(text=str(payload))
+            elif kind == "audio_end":
+                await session.send_realtime_input(audio_stream_end=True)
 
     async def _receive_loop(self, session):
-        async for response in session.receive():
-            if self._stop_event.is_set():
-                break
-            content = getattr(response, "server_content", None)
-            if not content:
-                continue
+        # CRITICAL: google-genai's session.receive() stops iterating after each turn_complete;
+        # loop continuously so the WebSocket stays open across all conversation turns!
+        while not self._stop_event.is_set() and self._should_be_connected():
+            received_any = False
+            async for response in session.receive():
+                received_any = True
+                if self._stop_event.is_set():
+                    return
 
-            if getattr(content, "interrupted", False) is True:
-                self._pending_audio.clear()
-                self._pending_output_tx.clear()
-                self._output_tx_buf.clear()
-                self.interrupt_pub.publish(Bool(data=True))
+                res_update = getattr(response, "session_resumption_update", None)
+                if res_update and getattr(res_update, "resumable", False) and getattr(res_update, "new_handle", None):
+                    self._resumption_handle = str(res_update.new_handle)
 
-            in_tx = getattr(content, "input_transcription", None)
-            if in_tx and getattr(in_tx, "text", None) and in_tx.text.strip():
-                now = time.monotonic()
-                if (now - self._last_input_tx_time) > 2.5:
+                go_away = getattr(response, "go_away", None)
+                if go_away is not None:
+                    self.get_logger().info("Gemini GoAway received — reconnecting seamlessly with session handle.")
+                    return
+
+                content = getattr(response, "server_content", None)
+                if not content:
+                    continue
+
+                if getattr(content, "interrupted", False) is True:
+                    self._ai_speaking = False
+                    self._pending_audio.clear()
+                    self._pending_output_tx.clear()
+                    self._output_tx_buf.clear()
+                    self.interrupt_pub.publish(Bool(data=True))
+                    self._set_ai_state("interrupted")
+                    self.user_transcript_pub.publish(String(data="Interrupted — listening..."))
+
+                in_tx = getattr(content, "input_transcription", None)
+                if in_tx and getattr(in_tx, "text", None) and in_tx.text.strip():
+                    now = time.monotonic()
+                    if (now - self._last_input_tx_time) > 2.5:
+                        self._input_tx_buf.clear()
+                        self._stop_fired_this_turn = False
+                        self._wake_fired_this_turn = False
+                        self._cmd_fired_this_turn = None
+                    self._last_input_tx_time = now
+                    self._input_tx_buf.append(str(in_tx.text))
+                    self._handle_transcript(
+                        _join_tx_chunks(self._input_tx_buf),
+                        is_offline=False,
+                        streaming=True,
+                    )
+
+                reply_allowed = self._mic_active or (time.monotonic() <= self._reply_allowed_until)
+
+                # Process ALL parts in model_turn (audio + optional text)
+                model_turn = getattr(content, "model_turn", None)
+                if model_turn and getattr(model_turn, "parts", None):
+                    for part in model_turn.parts:
+                        inline = getattr(part, "inline_data", None)
+                        if inline and getattr(inline, "data", None):
+                            if reply_allowed:
+                                if not self._ai_speaking:
+                                    self._ai_speaking = True
+                                    self._set_ai_state("speaking")
+                                    self.sound_pub.publish(String(data="ai_turn"))
+                                out_msg = UInt8MultiArray()
+                                out_msg.data = list(inline.data)
+                                self.audio_out_pub.publish(out_msg)
+                            elif len(self._pending_audio) < 30:
+                                self._pending_audio.append(bytes(inline.data))
+
+                out_tx = getattr(content, "output_transcription", None)
+                if out_tx and getattr(out_tx, "text", None) and out_tx.text.strip():
+                    raw_out = str(out_tx.text)
+                    if reply_allowed:
+                        if not self._ai_speaking:
+                            self._ai_speaking = True
+                            self._set_ai_state("speaking")
+                        if self._pending_output_tx:
+                            self._output_tx_buf.extend(self._pending_output_tx)
+                            self._pending_output_tx.clear()
+                        self._output_tx_buf.append(raw_out)
+                        joined_reply = _join_tx_chunks(self._output_tx_buf)
+                        if joined_reply:
+                            self.coach_msg_pub.publish(String(data=joined_reply))
+                    elif len(self._pending_output_tx) < 40:
+                        self._pending_output_tx.append(raw_out)
+
+                if getattr(content, "turn_complete", False) is True:
+                    self._ai_speaking = False
+                    self._pending_audio.clear()
+                    self._pending_output_tx.clear()
+                    self._output_tx_buf.clear()
                     self._input_tx_buf.clear()
                     self._stop_fired_this_turn = False
                     self._wake_fired_this_turn = False
                     self._cmd_fired_this_turn = None
-                self._last_input_tx_time = now
-                self._input_tx_buf.append(str(in_tx.text))
-                self._handle_transcript(
-                    _join_tx_chunks(self._input_tx_buf),
-                    is_offline=False,
-                    streaming=True,
-                )
-
-            reply_allowed = self._mic_active or (time.monotonic() <= self._reply_allowed_until)
-
-            # Process ALL parts in model_turn (audio + optional text)
-            model_turn = getattr(content, "model_turn", None)
-            if model_turn and getattr(model_turn, "parts", None):
-                for part in model_turn.parts:
-                    inline = getattr(part, "inline_data", None)
-                    if inline and getattr(inline, "data", None):
-                        if reply_allowed:
-                            out_msg = UInt8MultiArray()
-                            out_msg.data = list(inline.data)
-                            self.audio_out_pub.publish(out_msg)
-                        elif len(self._pending_audio) < 30:
-                            self._pending_audio.append(bytes(inline.data))
-
-            out_tx = getattr(content, "output_transcription", None)
-            if out_tx and getattr(out_tx, "text", None) and out_tx.text.strip():
-                raw_out = str(out_tx.text)
-                if reply_allowed:
-                    if self._pending_output_tx:
-                        self._output_tx_buf.extend(self._pending_output_tx)
-                        self._pending_output_tx.clear()
-                    self._output_tx_buf.append(raw_out)
-                    joined_reply = _join_tx_chunks(self._output_tx_buf)
-                    if joined_reply:
-                        self.coach_msg_pub.publish(String(data=joined_reply))
-                elif len(self._pending_output_tx) < 40:
-                    self._pending_output_tx.append(raw_out)
-
-            if getattr(content, "turn_complete", False) is True:
-                self._pending_audio.clear()
-                self._pending_output_tx.clear()
-                self._output_tx_buf.clear()
-                self._input_tx_buf.clear()
-                self._stop_fired_this_turn = False
-                self._wake_fired_this_turn = False
-                self._cmd_fired_this_turn = None
+                    self._set_ai_state("listening" if self._mic_active else "idle")
+            if not received_any:
+                # Server closed stream cleanly
+                return
 
     def _handle_transcript(self, transcript: str, is_offline: bool = False, streaming: bool = False):
         if not transcript:

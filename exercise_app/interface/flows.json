@@ -1065,11 +1065,28 @@
         ]
     },
     {
+        "id": "other-ai-state-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "AI turn state",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/ai_state",
+        "rosType": "std_msgs/msg/String",
+        "qos": "auto",
+        "x": 160,
+        "y": 1570,
+        "wires": [
+            [
+                "other-ai-status-fn"
+            ]
+        ]
+    },
+    {
         "id": "other-ai-status-fn",
         "type": "function",
         "z": "c3799b409478841a",
         "name": "Format AI status and STT",
-        "func": "if (msg.topic === \"/trainerbot/gemini_online\") {\n    context.set(\"online\", Boolean(msg.payload?.data));\n} else if (msg.topic === \"/trainerbot/user_transcript\") {\n    context.set(\"transcript\", msg.payload?.data || \"\");\n}\nreturn {\n    payload: {\n        online: Boolean(context.get(\"online\")),\n        transcript: context.get(\"transcript\") || \"Toggle voice to speak.\"\n    }\n};",
+        "func": "if (msg.topic === \"/trainerbot/gemini_online\") {\n    context.set(\"online\", Boolean(msg.payload?.data));\n} else if (msg.topic === \"/trainerbot/user_transcript\") {\n    context.set(\"transcript\", msg.payload?.data || \"\");\n} else if (msg.topic === \"/trainerbot/ai_state\") {\n    context.set(\"state\", String(msg.payload?.data || \"idle\"));\n}\nreturn {\n    payload: {\n        online: Boolean(context.get(\"online\")),\n        state: context.get(\"state\") || \"idle\",\n        transcript: context.get(\"transcript\") || \"Toggle voice to speak.\"\n    }\n};",
         "outputs": 1,
         "initialize": "",
         "finalize": "",
@@ -1091,7 +1108,7 @@
         "order": 6,
         "width": 3,
         "height": 1,
-        "format": "<template>\n    <div style=\"display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 0.85em\">\n        <div style=\"display: flex; align-items: center; gap: 6px; font-weight: 600\">\n            <span :style=\"{ width: '9px', height: '9px', borderRadius: '50%', background: msg?.payload?.online ? '#1b7654' : '#b26a00', display: 'inline-block' }\"></span>\n            <span>{{ msg?.payload?.online ? 'AI: Gemini Live ON' : 'AI: Offline / Local' }}</span>\n        </div>\n        <div style=\"white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85\" :title=\"msg?.payload?.transcript\">\n            STT: {{ msg?.payload?.transcript || 'Toggle voice to speak.' }}\n        </div>\n    </div>\n</template>",
+        "format": "<template>\n    <div style=\"display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 0.85em\">\n        <div style=\"display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600\">\n            <span style=\"display: inline-flex; align-items: center; gap: 5px\">\n                <span :style=\"{ width: '9px', height: '9px', borderRadius: '50%', background: msg?.payload?.online ? '#1b7654' : '#b26a00', display: 'inline-block' }\"></span>\n                <span>{{ msg?.payload?.online ? 'Gemini Live' : 'Offline' }}</span>\n            </span>\n            <span :style=\"{ padding: '1px 6px', borderRadius: '99px', fontSize: '0.82em', color: '#fff', background: msg?.payload?.state === 'speaking' ? '#654898' : (msg?.payload?.state === 'interrupted' ? '#b26a00' : (msg?.payload?.state === 'listening' ? '#1b7654' : '#52616b')) }\">\n                {{ msg?.payload?.state === 'speaking' ? 'AI Speaking' : (msg?.payload?.state === 'interrupted' ? 'Interrupted' : (msg?.payload?.state === 'listening' ? 'Listening' : 'Standby')) }}\n            </span>\n        </div>\n        <div style=\"white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85\" :title=\"msg?.payload?.transcript\">\n            STT: {{ msg?.payload?.transcript || 'Toggle voice to speak.' }}\n        </div>\n    </div>\n</template>",
         "storeOutMessages": false,
         "passthru": false,
         "resendOnRefresh": true,
