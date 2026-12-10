@@ -54,10 +54,10 @@ class MicNode(Node):
         self.declare_parameter("alsa_device", "auto")
         self.declare_parameter("sample_rate", 16000)
         self.declare_parameter("chunk_ms", 100)
-        self.declare_parameter("echo_holdoff_sec", 0.15)
+        self.declare_parameter("echo_holdoff_sec", 0.35)
         self.declare_parameter("start_active", False)
         self.declare_parameter("software_gain", 6.0)
-        self.declare_parameter("allow_barge_in", True)
+        self.declare_parameter("allow_barge_in", False)
         self.declare_parameter("barge_in_raw_peak", 650)
 
         requested_dev = str(self.get_parameter("alsa_device").value)
@@ -103,6 +103,9 @@ class MicNode(Node):
 
     def _on_mic_active(self, msg: Bool):
         self.mic_active = bool(msg.data)
+        if not self.mic_active:
+            self._barge_streak = 0
+            self.interrupt_pub.publish(Bool(data=True))
         self.get_logger().info(f"Microphone streaming {'ENABLED' if self.mic_active else 'PAUSED'}")
 
     def _capture_loop(self):
