@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -66,6 +67,16 @@ def _play_chime(notes: list[tuple[float, float]], alsa_device: str) -> None:
         )
     except Exception:
         pass
+
+
+def _ports_ready(ports: tuple[int, ...] = (1880, 9090)) -> bool:
+    for port in ports:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+                pass
+        except OSError:
+            return False
+    return True
 
 
 class TouchButtonReader:
@@ -144,6 +155,7 @@ def main() -> int:
     alsa_dev = _resolve_alsa_device(args.device)
     reader = TouchButtonReader(args.pin)
     print(f"[touch_launcher] Listening on GPIO{args.pin} via {reader.backend_name} (hold {args.hold_stop_sec:.1f}s to stop).")
+    _play_chime([(523.25, 0.08), (659.25, 0.08), (783.99, 0.14)], alsa_dev)
 
     stop_requested = False
 
@@ -158,6 +170,8 @@ def main() -> int:
     press_start: float | None = None
     cooldown_until = 0.0
     action_taken_during_hold = False
+    booting_until = 0.0
+    next_pulse_at = 0.0
 
     start_script = os.path.join(SCRIPT_DIR, "start_bot_auto.sh")
     stop_script = os.path.join(SCRIPT_DIR, "stop_system.sh")
@@ -167,13 +181,8 @@ def main() -> int:
         return bot_proc is not None and bot_proc.poll() is None
 
     def _start_bot(play_entrance: bool) -> None:
-        nonlocal bot_proc, cooldown_until
+        nonlocal bot_proc, cooldown_until, booting_until, next_pulse_at
         _play_chime([(587.33, 0.09), (880.00, 0.16)], alsa_dev)
-        if play_entrance and os.path.isfile(victory_script):
-            subprocess.run(
-                [sys.executable, victory_script, "--synth", "--device", alsa_dev, "--duration", "12"],
-                timeout=20,
-            )
         cmd = ["bash", start_script, *args.launch_args]
         with open(LOG_PATH, "w", encoding="utf-8") as log_fh:
             bot_proc = subprocess.Popen(
@@ -183,6 +192,16 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
+        if play_entrance and os.path.isfile(victory_script):
+            subprocess.run(
+                [sys.executable, victory_script, "--synth", "--device", alsa_dev, "--duration", "12"],
+                timeout=20,
+            )
+            booting_until = 0.0
+        else:
+            now_t = time.monotonic()
+            booting_until = now_t + 28.0
+            next_pulse_at = now_t + 1.2
         print(f"[touch_launcher] Started PID {bot_proc.pid} (log: {LOG_PATH}). Hold {args.hold_stop_sec:.1f}s to stop.")
         cooldown_until = time.monotonic() + 1.5
 
@@ -192,6 +211,14 @@ def main() -> int:
             if bot_proc is not None and bot_proc.poll() is not None:
                 print(f"[touch_launcher] TrainerBot exited with code {bot_proc.returncode}.")
                 bot_proc = None
+                booting_until = 0.0
+
+            if booting_until > 0.0 and _is_running():
+                if _ports_ready() or now >= booting_until:
+                    booting_until = 0.0
+                elif now >= next_pulse_at:
+                    _play_chime([(440.0, 0.07), (554.37, 0.09)], alsa_dev)
+                    next_pulse_at = now + 2.4
 
             pressed = reader.is_pressed()
             if now < cooldown_until:

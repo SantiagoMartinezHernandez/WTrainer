@@ -755,7 +755,7 @@
         "order": 3,
         "width": 6,
         "height": 0,
-        "format": "<template>\n    <div v-if=\"msg?.payload\" role=\"status\" style=\"display: flex; flex-wrap: wrap; align-items: center; gap: 8px\">\n        <span style=\"overflow-wrap: anywhere\">{{ msg.payload }}</span>\n        <a v-if=\"String(msg.payload).includes('PDF saved')\" href=\"/reports/latest.pdf\" target=\"_blank\" rel=\"noopener\" style=\"padding: 4px 10px; border-radius: 5px; background: #02665c; color: #fff; text-decoration: none; font-size: 0.85em; font-weight: 600\">Download PDF</a>\n        <a v-if=\"String(msg.payload).includes('PDF saved')\" href=\"/reports\" target=\"_blank\" rel=\"noopener\" style=\"padding: 4px 10px; border-radius: 5px; border: 1px solid #02665c; color: #02665c; text-decoration: none; font-size: 0.85em; font-weight: 600\">All Reports</a>\n    </div>\n</template>",
+        "format": "<template>\n    <div v-if=\"msg?.payload\" role=\"status\" style=\"display: flex; flex-wrap: wrap; align-items: center; gap: 8px\">\n        <span style=\"overflow-wrap: anywhere\">{{ msg.payload }}</span>\n        <a v-if=\"String(msg.payload).includes('PDF saved')\" href=\"/reports/latest.pdf\" target=\"_blank\" rel=\"noopener\" style=\"padding: 4px 10px; border-radius: 5px; background: #02665c; color: #fff; text-decoration: none; font-size: 0.85em; font-weight: 600\">View PDF</a>\n        <a v-if=\"String(msg.payload).includes('PDF saved')\" href=\"/reports\" target=\"_blank\" rel=\"noopener\" style=\"padding: 4px 10px; border-radius: 5px; border: 1px solid #02665c; color: #02665c; text-decoration: none; font-size: 0.85em; font-weight: 600\">All Reports</a>\n    </div>\n</template>",
         "storeOutMessages": false,
         "passthru": false,
         "resendOnRefresh": true,
@@ -1031,21 +1031,73 @@
         "wires": []
     },
     {
+        "id": "other-gemini-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "AI connection status",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/gemini_online",
+        "rosType": "std_msgs/msg/Bool",
+        "qos": "auto",
+        "x": 160,
+        "y": 1490,
+        "wires": [
+            [
+                "other-ai-status-fn"
+            ]
+        ]
+    },
+    {
+        "id": "other-transcript-sub",
+        "type": "ros2-subscribe",
+        "z": "c3799b409478841a",
+        "name": "Live speech transcript",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/user_transcript",
+        "rosType": "std_msgs/msg/String",
+        "qos": "auto",
+        "x": 160,
+        "y": 1530,
+        "wires": [
+            [
+                "other-ai-status-fn"
+            ]
+        ]
+    },
+    {
+        "id": "other-ai-status-fn",
+        "type": "function",
+        "z": "c3799b409478841a",
+        "name": "Format AI status and STT",
+        "func": "if (msg.topic === \"/trainerbot/gemini_online\") {\n    context.set(\"online\", Boolean(msg.payload?.data));\n} else if (msg.topic === \"/trainerbot/user_transcript\") {\n    context.set(\"transcript\", msg.payload?.data || \"\");\n}\nreturn {\n    payload: {\n        online: Boolean(context.get(\"online\")),\n        transcript: context.get(\"transcript\") || \"Toggle voice to speak.\"\n    }\n};",
+        "outputs": 1,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 420,
+        "y": 1510,
+        "wires": [
+            [
+                "other-ai-voice"
+            ]
+        ]
+    },
+    {
         "id": "other-ai-voice",
         "type": "ui-template",
         "z": "c3799b409478841a",
         "group": "other-functionalities",
-        "name": "AI Voice (not connected)",
+        "name": "AI & Live Speech (STT)",
         "order": 6,
         "width": 3,
         "height": 1,
-        "format": "<template>\n    <div style=\"display: flex; align-items: center; justify-content: space-between; height: 100%; gap: 8px\">\n        <label for=\"coach-ai-voice\">AI Voice <small>(not connected)</small></label>\n        <v-switch id=\"coach-ai-voice\" style=\"flex: 0 0 auto\" density=\"compact\"\n                  :model-value=\"false\" hide-details disabled />\n    </div>\n</template>",
+        "format": "<template>\n    <div style=\"display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 0.85em\">\n        <div style=\"display: flex; align-items: center; gap: 6px; font-weight: 600\">\n            <span :style=\"{ width: '9px', height: '9px', borderRadius: '50%', background: msg?.payload?.online ? '#1b7654' : '#b26a00', display: 'inline-block' }\"></span>\n            <span>{{ msg?.payload?.online ? 'AI: Gemini Live ON' : 'AI: Offline / Local' }}</span>\n        </div>\n        <div style=\"white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85\" :title=\"msg?.payload?.transcript\">\n            STT: {{ msg?.payload?.transcript || 'Toggle voice to speak.' }}\n        </div>\n    </div>\n</template>",
         "storeOutMessages": false,
         "passthru": false,
-        "resendOnRefresh": false,
+        "resendOnRefresh": true,
         "templateScope": "local",
-        "x": 175,
-        "y": 1490,
+        "x": 670,
+        "y": 1510,
         "wires": [
             []
         ]

@@ -159,8 +159,10 @@ test("Advanced Functionalities uses Santi's command, microphone and coach topics
 
     const aiVoice = byId.get("other-ai-voice");
     assert.equal(aiVoice.group, group.id);
-    assert.match(aiVoice.format, /\bdisabled\b/);
-    assert.deepEqual(aiVoice.wires.flat(), []);
+    assert.match(aiVoice.format, /Gemini Live ON/);
+    assert.equal(byId.get("other-gemini-sub").topic, "/trainerbot/gemini_online");
+    assert.equal(byId.get("other-transcript-sub").topic, "/trainerbot/user_transcript");
+    assert.deepEqual(byId.get("other-ai-status-fn").wires, [[aiVoice.id]]);
     const reply = byId.get("other-response");
     assert.equal(reply.group, group.id);
     assert.equal(byId.get("other-coach-sub").topic, "/trainerbot/coach_message");
@@ -171,7 +173,8 @@ test("Advanced Functionalities uses Santi's command, microphone and coach topics
 test("Page 1 shows live records and saves reports only for finished sets", async () => {
     const rosInputs = main.filter(n => n.type === "ros2-subscribe").map(n => n.topic).sort();
     assert.deepEqual(rosInputs, ["/trainerbot/coach_message", "/trainerbot/exercises/preview",
-        "/trainerbot/exercises/session", "/trainerbot/mic_active"]);
+        "/trainerbot/exercises/session", "/trainerbot/gemini_online", "/trainerbot/mic_active",
+        "/trainerbot/user_transcript"]);
     assert.equal(byId.get("0687a04eb3ee1f5b").topic, "/trainerbot/selected_game");
     assert.equal(byId.get("manual-drive-pub").topic, "/trainerbot/base_drive");
     const screen = new Map();

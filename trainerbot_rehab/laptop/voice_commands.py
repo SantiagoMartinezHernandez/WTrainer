@@ -1,9 +1,12 @@
 """Map local speech recognition results to the same exercise IDs as the dashboard."""
 
+
 def command_from_words(words):
     # Spaces at both ends let us match whole phrases, even at the start of a sentence.
     phrase = " " + " ".join(words) + " "
-    if " end session " in phrase or " finish set " in phrase:
+    if (" end session " in phrase or " finish set " in phrase
+            or " finish exercise " in phrase or " end exercise " in phrase
+            or " stop exercise " in phrase):
         return "stop"
     if any(w in words for w in ("details", "detail", "explain", "describe", "instructions")) or " how to " in phrase:
         return "more_details"
@@ -24,4 +27,35 @@ def command_from_words(words):
         return "seated_core_lean"
     if any(w in words for w in ("start", "begin", "resume", "follow")):
         return "start"
+    return None
+
+
+def is_confirmation(words) -> bool:
+    """Return True when a spoken phrase confirms starting a discussed exercise."""
+    phrase = " " + " ".join(words) + " "
+    if any(w in words for w in ("yes", "yeah", "yep", "sure", "confirm", "confirmed", "ok", "okay")):
+        return True
+    return any(
+        p in phrase
+        for p in (" do it ", " lets do it ", " let s do it ", " lets go ", " let s go ", " start it ", " sounds good ")
+    )
+
+
+def mentioned_exercise(words) -> str | None:
+    """Detect conversational exercise mentions before an explicit start/confirmation."""
+    phrase = " " + " ".join(words) + " "
+    if " pull up " in phrase or " pull ups " in phrase or any(w in words for w in ("pullup", "pullups", "pull")):
+        return "pull_up"
+    if (" dip " in phrase or " dips " in phrase
+            or " push up " in phrase or " push ups " in phrase
+            or any(w in words for w in ("dip", "dips", "pushup", "pushups"))):
+        return "dip"
+    if " forward lean " in phrase or "core" in words or "lean" in words:
+        return "core_reach"
+    if " left elbow " in phrase or " left arm " in phrase:
+        return "left_elbow_flexion"
+    if " right elbow " in phrase or " right arm " in phrase:
+        return "right_elbow_flexion"
+    if "shoulder" in words or "shoulders" in words:
+        return "shoulder_abduction"
     return None

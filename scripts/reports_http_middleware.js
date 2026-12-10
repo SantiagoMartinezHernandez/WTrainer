@@ -70,7 +70,8 @@ function renderReportsHtml(files) {
             <td>${escapeHtml(f.mtimeIso)}</td>
             <td>${f.sizeKb} KB</td>
             <td class="actions">
-                <a class="btn" href="/reports/${encodeURIComponent(f.name)}" download>Download PDF</a>
+                <a class="btn" href="/reports/${encodeURIComponent(f.name)}" target="_blank" rel="noopener">View PDF</a>
+                <a class="btn sec" href="/reports/${encodeURIComponent(f.name)}?download=1" download>Download</a>
                 ${hasJson ? `<a class="btn sec" href="/reports/${encodeURIComponent(jsonName)}">JSON</a>` : ""}
             </td>
         </tr>`;
@@ -155,8 +156,10 @@ module.exports = function reportsHttpMiddleware(req, res, next) {
 
     res.statusCode = 200;
     if (targetName.endsWith(".pdf")) {
+        const forceDownload = parsedUrl.searchParams.get("download") === "1";
+        const disp = forceDownload ? "attachment" : "inline";
         res.setHeader("Content-Type", "application/pdf");
-        res.setHeader("Content-Disposition", `attachment; filename="${targetName}"`);
+        res.setHeader("Content-Disposition", `${disp}; filename="${targetName}"`);
     } else {
         res.setHeader("Content-Type", "application/json; charset=utf-8");
     }

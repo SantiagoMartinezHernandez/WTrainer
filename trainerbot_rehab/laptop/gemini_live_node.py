@@ -22,7 +22,11 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String, UInt8MultiArray
-from trainerbot_rehab.laptop.voice_commands import command_from_words
+from trainerbot_rehab.laptop.voice_commands import (
+    command_from_words,
+    is_confirmation,
+    mentioned_exercise,
+)
 
 try:
     import vosk
@@ -41,12 +45,16 @@ except ImportError:
 SYSTEM_INSTRUCTION = (
     "You are TrainerBot, a warm, safety-first physical rehabilitation personal trainer "
     "running on a TurtleBot3 Burger. You assist wheelchair users or individuals with lower-limb "
-    "hemiplegia with gentle upper-body and core exercises. "
+    "hemiplegia with upper-body and core exercises: Pull-ups, Dips, Seated Forward Lean, "
+    "Left/Right Elbow Flexion, and Seated Shoulder Raise. "
     "Rules: (1) Safety and proper posture ALWAYS matter more than finishing repetitions; "
     "(2) Keep spoken replies concise (1-3 sentences) and encouraging; "
-    "(3) If the user feels pain, fatigue, or says stop, tell them to rest immediately; "
-    "(4) You only receive anonymized MediaPipe joint angles and exercise catalog summaries — "
-    "never ask for or store personally identifiable medical data."
+    "(3) If asked to suggest a routine, ask what the user wants to focus on today; if they name an "
+    "exercise (e.g. pull-ups, dips, pushups, or forward lean), state its key upper-body/core benefits "
+    "briefly and invite them to confirm (say yes/confirm) to start; "
+    "(4) Answer general questions about form details, estimated calories burned, or muscle sensations concisely; "
+    "if the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
+    "(5) Never ask for or store personally identifiable medical data."
 )
 
 STOP_WORDS = frozenset({
@@ -181,6 +189,7 @@ class GeminiLiveNode(Node):
         self._stop_fired_this_turn = False
         self._wake_fired_this_turn = False
         self._cmd_fired_this_turn: str | None = None
+        self._pending_exercise: str | None = None
         self._gemini_online = False
         self._gemini_configured = bool(cloud_requested and HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
         self._vosk_lock = threading.Lock()
@@ -429,13 +438,7 @@ class GeminiLiveNode(Node):
                     audio=types.Blob(data=payload, mime_type="audio/pcm;rate=16000")
                 )
             elif kind == "text":
-                await session.send_client_content(
-                    turns=types.Content(
-                        role="user",
-                        parts=[types.Part(text=str(payload))],
-                    ),
-                    turn_complete=True,
-                )
+                await session.send_realtime_input(text=str(payload))
 
     async def _receive_loop(self, session):
         async for response in session.receive():
@@ -467,7 +470,7 @@ class GeminiLiveNode(Node):
                     streaming=True,
                 )
 
-            reply_allowed = time.monotonic() <= self._reply_allowed_until
+            reply_allowed = self._mic_active or (time.monotonic() <= self._reply_allowed_until)
 
             # Process ALL parts in model_turn (audio + optional text)
             model_turn = getattr(content, "model_turn", None)
@@ -521,6 +524,7 @@ class GeminiLiveNode(Node):
                     self._stop_fired_this_turn = True
                 if is_offline:
                     self._last_offline_stop = time.monotonic()
+                self._pending_exercise = None
                 self._pending_audio.clear()
                 self._pending_output_tx.clear()
                 self._output_tx_buf.clear()
@@ -556,21 +560,75 @@ class GeminiLiveNode(Node):
                     if joined_reply:
                         self.coach_msg_pub.publish(String(data=joined_reply))
             self.user_transcript_pub.publish(String(data=f"[WAKE] {transcript}"))
-            matched = self._detect_voice_commands(lower_tx, tokens, streaming=streaming)
+            matched = self._detect_voice_commands(
+                lower_tx, tokens, streaming=streaming, is_offline=is_offline
+            )
             if is_offline and not matched:
-                prompt_msg = (
-                    "I am listening in offline lab mode. "
-                    "Say pull-ups, dips, left elbow, right elbow, shoulder raise, core reach, details, routine, or stop."
-                )
+                if any(w in tokens for w in ("pain", "hurt", "ache", "back")):
+                    prompt_msg = (
+                        "Please stop and rest right away if you feel pain. "
+                        "I am offline right now so I cannot give open medical Q&A; consult a clinician if pain persists."
+                    )
+                else:
+                    prompt_msg = (
+                        "Offline mode: I cannot answer open questions without internet. "
+                        "Say start pull-ups, dips, forward lean, details, routine, or stop."
+                    )
                 self.coach_msg_pub.publish(String(data=prompt_msg))
                 self.tts_pub.publish(String(data=prompt_msg))
             return
 
         self.user_transcript_pub.publish(String(data=transcript))
-        self._detect_voice_commands(lower_tx, tokens, streaming=streaming)
+        matched = self._detect_voice_commands(
+            lower_tx, tokens, streaming=streaming, is_offline=is_offline
+        )
+        if is_offline and not streaming and not matched and len(tokens) >= 3:
+            if any(w in tokens for w in ("pain", "hurt", "ache", "back", "sore")):
+                offline_reply = (
+                    "Please stop and rest immediately if you feel pain. "
+                    "There is no internet connection right now for open AI advice."
+                )
+            else:
+                offline_reply = (
+                    "No internet connection is available for open AI questions like calories or general fitness. "
+                    "Offline mode still supports exercise commands, form details, routine suggestions, and stop."
+                )
+            self.coach_msg_pub.publish(String(data=offline_reply))
+            self.tts_pub.publish(String(data=offline_reply))
 
-    def _detect_voice_commands(self, lower_text: str, tokens: list[str], streaming: bool = False) -> str | None:
-        cmd = "stop" if _matches_stop_word(lower_text, tokens) else command_from_words(tokens)
+    def _detect_voice_commands(
+        self,
+        lower_text: str,
+        tokens: list[str],
+        streaming: bool = False,
+        is_offline: bool = False,
+    ) -> str | None:
+        if _matches_stop_word(lower_text, tokens):
+            cmd = "stop"
+        elif not is_offline:
+            explicit_start = any(w in tokens for w in ("start", "begin", "launch"))
+            if self._pending_exercise and is_confirmation(tokens):
+                cmd = self._pending_exercise
+                self._pending_exercise = None
+            else:
+                raw_cmd = command_from_words(tokens)
+                mentioned = mentioned_exercise(tokens)
+                if raw_cmd in ("stop", "more_details", "suggest_routine"):
+                    cmd = raw_cmd
+                    if cmd == "stop":
+                        self._pending_exercise = None
+                elif mentioned and not explicit_start:
+                    # Wait for Gemini to state benefits + user confirmation before launching
+                    self._pending_exercise = mentioned
+                    cmd = None
+                elif explicit_start and mentioned:
+                    self._pending_exercise = None
+                    cmd = mentioned
+                else:
+                    cmd = raw_cmd
+        else:
+            cmd = command_from_words(tokens)
+
         if cmd:
             if streaming and cmd == self._cmd_fired_this_turn:
                 return cmd

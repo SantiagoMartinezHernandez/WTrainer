@@ -465,9 +465,9 @@ class RehabCoachNode(Node):
             for ex in self.catalog.values() if "target_reps" in ex
         ]
         prompt = (
-            "The user clicked 'Suggest me a routine'. Using ONLY the following pre-built safe "
-            f"exercise catalog: {json.dumps(brief_catalog)}, recommend a gentle 2-exercise seated "
-            "rehabilitation sequence in 2-3 spoken sentences, prioritizing safe posture over speed."
+            "The user clicked 'Suggest me a routine'. Warmly ask what kind of workout or goal they want "
+            "to focus on today, and briefly mention TrainerBot supports Pull-ups, Dips, and Seated Forward Lean. "
+            "If they name one, explain its benefits concisely and ask them to confirm to start. Keep replies to 2-3 spoken sentences."
         )
         self._forward_to_gemini(prompt)
 
