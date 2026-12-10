@@ -10,6 +10,7 @@ Runs on the Laptop Brain using the `google-genai` SDK (`>= 2.3.0`).
 """
 
 import asyncio
+import base64
 import collections
 import json
 import os
@@ -54,7 +55,14 @@ SYSTEM_INSTRUCTION = (
     "briefly and invite them to confirm (say yes/confirm) to start; "
     "(4) Answer general questions about form details, estimated calories burned, or muscle sensations concisely; "
     "if the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
-    "(5) Never ask for or store personally identifiable medical data."
+    "(5) Never ask for or store personally identifiable medical data; "
+    "(6) You also receive live annotated camera frames showing the user with green MediaPipe pose landmark "
+    "overlays, plus silent [LIVE_WORKOUT_TELEMETRY] updates containing the active exercise, measured joint "
+    "angles, biomechanical posture hallmarks (torso tilt, spine lean, elbow flare, shoulder shrug, camera "
+    "distance), repetition counts, rep durations/pauses, and active form warnings. Never narrate silent "
+    "frames or telemetry updates unprompted — only speak when the user talks or sends a prompt. When asked "
+    "about form, hallmarks, posture, or repetition statistics, combine what you see on the camera frame with "
+    "the measured telemetry in 1-3 concise, encouraging sentences."
 )
 
 STOP_WORDS = frozenset({
@@ -93,6 +101,132 @@ def _join_tx_chunks(chunks: list[str]) -> str:
         else:
             out += " " + raw
     return re.sub(r"\s+", " ", out).strip()
+
+
+_LANDMARK_CONTEXT_KEYS = (
+    "detected",
+    "focus_angle_deg",
+    "left_elbow_deg",
+    "right_elbow_deg",
+    "left_elbow_flare_deg",
+    "right_elbow_flare_deg",
+    "shoulder_shrug_ratio",
+    "torso_tilt_deg",
+    "spine_lean_deg",
+    "distance_m",
+)
+
+
+def build_live_workout_context(
+    active_exercise: dict | None,
+    preview_meta: dict | None,
+    preview_age_s: float | None,
+    session: dict | None,
+    rep_status: str,
+    coach_warning: str,
+    telemetry: dict | None,
+    telemetry_age_s: float | None,
+) -> tuple[str | None, tuple]:
+    """Build a compact JSON workout context and priority change key for Gemini Live."""
+    fresh_preview = (
+        preview_meta is not None and preview_age_s is not None and preview_age_s <= 10.0
+    )
+    fresh_telemetry = (
+        telemetry is not None and telemetry_age_s is not None and telemetry_age_s <= 6.0
+    )
+    meaningful_rep_status = (
+        rep_status.strip()
+        if rep_status and rep_status.strip() != "No guided exercise in progress"
+        else ""
+    )
+    clean_warning = coach_warning.strip() if coach_warning else ""
+
+    if not any((active_exercise, fresh_preview, session, meaningful_rep_status, clean_warning, fresh_telemetry)):
+        return None, ()
+
+    ctx: dict[str, object] = {}
+    if active_exercise:
+        ex_info = {
+            k: active_exercise.get(k)
+            for k in ("id", "name")
+            if active_exercise.get(k) is not None
+        }
+        ctx["active_exercise"] = ex_info or "Idle"
+    else:
+        ctx["active_exercise"] = "Idle"
+
+    if fresh_preview and preview_meta is not None:
+        cam_ctx = {
+            k: preview_meta[k]
+            for k in ("source", "status", "angle_deg", "follow_active")
+            if preview_meta.get(k) is not None
+        }
+        if cam_ctx:
+            ctx["camera_preview"] = cam_ctx
+
+    if session:
+        ex_set: dict[str, object] = {}
+        ex_name = session.get("exercise_name") or session.get("exercise")
+        if ex_name is not None:
+            ex_set["exercise_name"] = ex_name
+        for key in ("status", "rep_count", "elapsed_seconds", "counting_rule"):
+            if session.get(key) is not None:
+                ex_set[key] = session[key]
+        reps = session.get("reps")
+        if isinstance(reps, list) and reps:
+            durations = [
+                float(r["duration_seconds"])
+                for r in reps
+                if isinstance(r, dict) and r.get("duration_seconds") is not None
+            ]
+            if durations:
+                ex_set["avg_rep_duration_s"] = round(sum(durations) / len(durations), 2)
+            last_raw = reps[-1]
+            if isinstance(last_raw, dict):
+                last_rep = {
+                    k: last_raw[k]
+                    for k in ("number", "duration_seconds", "pause_seconds", "interval_seconds")
+                    if last_raw.get(k) is not None
+                }
+                if last_rep:
+                    ex_set["last_rep"] = last_rep
+            recent_reps = []
+            for r in reps[-3:]:
+                if isinstance(r, dict):
+                    item = {
+                        k: r[k]
+                        for k in ("number", "duration_seconds", "pause_seconds")
+                        if r.get(k) is not None
+                    }
+                    if item:
+                        recent_reps.append(item)
+            if recent_reps:
+                ex_set["recent_reps"] = recent_reps
+        if ex_set:
+            ctx["exercise_set"] = ex_set
+
+    if meaningful_rep_status:
+        ctx["guided_rep_status"] = meaningful_rep_status
+    if clean_warning:
+        ctx["posture_warning"] = clean_warning
+
+    if fresh_telemetry and telemetry is not None:
+        lm_ctx = {
+            k: telemetry[k]
+            for k in _LANDMARK_CONTEXT_KEYS
+            if telemetry.get(k) is not None
+        }
+        if lm_ctx:
+            ctx["landmarks"] = lm_ctx
+
+    priority_key = (
+        active_exercise.get("id") if active_exercise else None,
+        session.get("status") if session else None,
+        session.get("rep_count") if session else None,
+        meaningful_rep_status,
+        clean_warning,
+    )
+    return json.dumps(ctx, separators=(",", ":")), priority_key
 
 
 def _matches_stop_word(lower_text: str, tokens: list[str]) -> bool:
@@ -139,7 +273,15 @@ class GeminiLiveNode(Node):
         cloud_requested = os.environ.get("TRAINERBOT_ENABLE_GEMINI") == "1"
         env_file = _load_env_safely() if cloud_requested else None
         self.declare_parameter("model", os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
+        self.declare_parameter("enable_video", True)
+        self.declare_parameter("video_fps", 0.5)
+        self.declare_parameter("telemetry_interval_sec", 3.5)
         self.model = str(self.get_parameter("model").value)
+        self.enable_video = bool(self.get_parameter("enable_video").value)
+        self.video_period_sec = 1.0 / max(0.1, min(2.0, float(self.get_parameter("video_fps").value)))
+        self.telemetry_interval_sec = max(
+            1.5, min(15.0, float(self.get_parameter("telemetry_interval_sec").value))
+        )
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
         # Publishers
@@ -163,15 +305,56 @@ class GeminiLiveNode(Node):
         self.ai_state_pub.publish(String(data="offline"))
 
         # Subscriptions
+        preview_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.VOLATILE,
+        )
+        session_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        active_ex_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
         self.create_subscription(UInt8MultiArray, "/trainerbot/audio_in", self._on_audio_in, 50)
         self.create_subscription(String, "/trainerbot/gemini_prompt", self._on_prompt, 10)
         self.create_subscription(String, "/trainerbot/anonymized_landmarks", self._on_landmarks, 10)
         self.create_subscription(Bool, "/trainerbot/mic_active", self._on_mic_active, 10)
+        self.create_subscription(String, "/trainerbot/exercises/preview", self._on_exercise_preview, preview_qos)
+        self.create_subscription(String, "/trainerbot/elbow_preview", self._on_elbow_preview, preview_qos)
+        self.create_subscription(String, "/trainerbot/exercises/session", self._on_exercise_session, session_qos)
+        self.create_subscription(String, "/trainerbot/active_exercise", self._on_active_exercise, active_ex_qos)
+        self.create_subscription(String, "/trainerbot/rep_status", self._on_rep_status, 10)
+        self.create_subscription(String, "/trainerbot/coach_warning", self._on_coach_warning, 10)
 
         self._outbound_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=300)
         self._stop_event = threading.Event()
+        self._state_lock = threading.Lock()
         self._latest_telemetry: dict | None = None
+        self._latest_telemetry_ts = 0.0
+        self._latest_frame_b64: str | None = None
+        self._latest_frame_source: str = ""
+        self._latest_frame_ts: float = 0.0
+        self._latest_frame_seq: int = 0
+        self._latest_exercise_preview_ts: float = 0.0
+        self._latest_preview_meta: dict | None = None
+        self._latest_preview_meta_ts: float = 0.0
+        self._latest_session: dict | None = None
+        self._active_exercise: dict | None = None
+        self._latest_rep_status: str = ""
+        self._latest_coach_warning: str = ""
         self._logged_first_audio_in = False
+        self._logged_first_frame = False
+        self._logged_first_video_sent = False
+        self._client_content_supported = True
+        self._force_frame_refresh = False
         self._mic_active = False
         self._prompt_active_until = 0.0
         self._reply_allowed_until = 0.0
@@ -331,8 +514,11 @@ class GeminiLiveNode(Node):
     def _on_prompt(self, msg: String):
         text = msg.data.strip()
         if text:
-            if self._latest_telemetry is not None:
-                text = f"{text} [ANONYMIZED_TELEMETRY] {json.dumps(self._latest_telemetry)}"
+            snapshot, _ = self._build_live_context_snapshot()
+            if snapshot:
+                text = f"{text} [LIVE_WORKOUT_TELEMETRY] {snapshot}"
+            with self._state_lock:
+                self._force_frame_refresh = True
             now = time.monotonic()
             self._output_tx_buf.clear()
             self._pending_output_tx.clear()
@@ -342,14 +528,138 @@ class GeminiLiveNode(Node):
             self._enqueue("text", text)
 
     def _on_landmarks(self, msg: String):
-        # Cache latest anonymized telemetry locally instead of calling send_client_content
-        # every 2.5s, which would disrupt live realtime audio transcription / VAD.
+        # Cache latest anonymized telemetry locally; _vision_context_loop sends it silently
+        # on changes / intervals without interrupting user speech.
         try:
             data = json.loads(msg.data)
         except Exception:
             return
-        if data.get("detected"):
-            self._latest_telemetry = data
+        if isinstance(data, dict):
+            now = time.monotonic()
+            with self._state_lock:
+                self._latest_telemetry = data
+                self._latest_telemetry_ts = now
+
+    def _on_exercise_preview(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        now = time.monotonic()
+        img_b64 = data.get("image")
+        has_img = isinstance(img_b64, str) and bool(img_b64)
+        ex_id = data.get("exercise_id")
+        meta = {
+            "source": "exercise",
+            "status": data.get("status"),
+            "angle_deg": data.get("angle_degrees"),
+            "exercise_id": ex_id,
+        }
+        first_frame = False
+        with self._state_lock:
+            self._latest_exercise_preview_ts = now if (has_img or ex_id) else 0.0
+            self._latest_preview_meta = meta
+            self._latest_preview_meta_ts = now
+            if has_img:
+                self._latest_frame_b64 = img_b64
+                self._latest_frame_source = "exercise"
+                self._latest_frame_ts = now
+                self._latest_frame_seq += 1
+                if not self._logged_first_frame:
+                    self._logged_first_frame = True
+                    first_frame = True
+        if first_frame:
+            self.get_logger().info(
+                "Receiving live annotated camera frames (/trainerbot/exercises/preview)."
+            )
+
+    def _on_elbow_preview(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        now = time.monotonic()
+        img_b64 = data.get("image")
+        has_img = isinstance(img_b64, str) and bool(img_b64)
+        meta = {
+            "source": "vision",
+            "status": data.get("status"),
+            "angle_deg": data.get("focus_angle_deg"),
+            "exercise_id": data.get("exercise_id"),
+            "follow_active": data.get("follow_active"),
+        }
+        first_frame = False
+        with self._state_lock:
+            if (now - self._latest_exercise_preview_ts) < 1.5:
+                return
+            self._latest_preview_meta = meta
+            self._latest_preview_meta_ts = now
+            if has_img:
+                self._latest_frame_b64 = img_b64
+                self._latest_frame_source = "vision"
+                self._latest_frame_ts = now
+                self._latest_frame_seq += 1
+                if not self._logged_first_frame:
+                    self._logged_first_frame = True
+                    first_frame = True
+        if first_frame:
+            self.get_logger().info(
+                "Receiving live annotated camera frames (/trainerbot/elbow_preview)."
+            )
+
+    def _on_exercise_session(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        if isinstance(data, dict):
+            with self._state_lock:
+                self._latest_session = data
+
+    def _on_active_exercise(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        if isinstance(data, dict):
+            with self._state_lock:
+                self._active_exercise = data if data.get("id") or data.get("name") else None
+
+    def _on_rep_status(self, msg: String):
+        text = msg.data.strip()
+        with self._state_lock:
+            self._latest_rep_status = text
+
+    def _on_coach_warning(self, msg: String):
+        text = msg.data.strip()
+        with self._state_lock:
+            self._latest_coach_warning = text
+
+    def _build_live_context_snapshot(self) -> tuple[str | None, tuple]:
+        now = time.monotonic()
+        with self._state_lock:
+            active_exercise = dict(self._active_exercise) if self._active_exercise else None
+            preview_meta = dict(self._latest_preview_meta) if self._latest_preview_meta else None
+            preview_age_s = (now - self._latest_preview_meta_ts) if self._latest_preview_meta_ts else None
+            session = dict(self._latest_session) if self._latest_session else None
+            rep_status = self._latest_rep_status
+            coach_warning = self._latest_coach_warning
+            telemetry = dict(self._latest_telemetry) if self._latest_telemetry else None
+            telemetry_age_s = (now - self._latest_telemetry_ts) if self._latest_telemetry_ts else None
+        return build_live_workout_context(
+            active_exercise=active_exercise,
+            preview_meta=preview_meta,
+            preview_age_s=preview_age_s,
+            session=session,
+            rep_status=rep_status,
+            coach_warning=coach_warning,
+            telemetry=telemetry,
+            telemetry_age_s=telemetry_age_s,
+        )
 
     def _enqueue(self, kind: str, payload: object):
         try:
@@ -427,13 +737,19 @@ class GeminiLiveNode(Node):
                         self.user_transcript_pub.publish(
                             String(data="Mic ON — listening (Gemini Live)")
                         )
-                    sender = asyncio.create_task(self._send_loop(session))
+                    send_lock = asyncio.Lock()
+                    sender = asyncio.create_task(self._send_loop(session, send_lock))
                     receiver = asyncio.create_task(self._receive_loop(session))
-                    done, pending = await asyncio.wait(
-                        [sender, receiver], return_when=asyncio.FIRST_COMPLETED
-                    )
+                    vision_task = asyncio.create_task(self._vision_context_loop(session, send_lock))
+                    try:
+                        done, pending = await asyncio.wait(
+                            [sender, receiver], return_when=asyncio.FIRST_COMPLETED
+                        )
+                    finally:
+                        vision_task.cancel()
                     for task in pending:
                         task.cancel()
+                    await asyncio.gather(vision_task, *pending, return_exceptions=True)
                     for task in done:
                         exc = task.exception()
                         if exc is not None:
@@ -472,7 +788,7 @@ class GeminiLiveNode(Node):
                         self.gemini_online_pub.publish(Bool(data=True))
                         self._set_ai_state("idle")
 
-    async def _send_loop(self, session):
+    async def _send_loop(self, session, send_lock):
         loop = asyncio.get_running_loop()
         while not self._stop_event.is_set() and self._should_be_connected():
             try:
@@ -482,14 +798,96 @@ class GeminiLiveNode(Node):
             except queue.Empty:
                 continue
 
-            if kind == "audio":
-                await session.send_realtime_input(
-                    audio=types.Blob(data=payload, mime_type="audio/pcm;rate=16000")
-                )
-            elif kind == "text":
-                await session.send_realtime_input(text=str(payload))
-            elif kind == "audio_end":
-                await session.send_realtime_input(audio_stream_end=True)
+            async with send_lock:
+                if kind == "audio":
+                    await session.send_realtime_input(
+                        audio=types.Blob(data=payload, mime_type="audio/pcm;rate=16000")
+                    )
+                elif kind == "text":
+                    await session.send_realtime_input(text=str(payload))
+                elif kind == "audio_end":
+                    await session.send_realtime_input(audio_stream_end=True)
+
+    async def _vision_context_loop(self, session, send_lock):
+        """Stream throttled camera frames and silent workout telemetry in parallel."""
+        last_sent_frame_seq = -1
+        last_video_sent = 0.0
+        last_ctx_sent = 0.0
+        last_ctx_text = ""
+        last_priority_key = None
+        sent_initial_ctx = False
+
+        while not self._stop_event.is_set() and self._should_be_connected():
+            now = time.monotonic()
+            if not self._ai_speaking:
+                # 1. Throttled annotated JPEG frame (hallmarks already drawn on frame)
+                if self.enable_video:
+                    with self._state_lock:
+                        frame_seq = self._latest_frame_seq
+                        frame_b64 = self._latest_frame_b64
+                        frame_ts = self._latest_frame_ts
+                        frame_src = self._latest_frame_source
+                        force_refresh = self._force_frame_refresh
+
+                    frame_fresh = bool(frame_b64) and (now - frame_ts) <= 10.0
+                    due = (
+                        frame_seq != last_sent_frame_seq
+                        and (last_video_sent == 0.0 or (now - last_video_sent) >= self.video_period_sec)
+                    )
+                    if frame_fresh and (force_refresh or due):
+                        try:
+                            jpeg_bytes = base64.b64decode(frame_b64)
+                        except Exception:
+                            jpeg_bytes = b""
+                        if jpeg_bytes:
+                            async with send_lock:
+                                await session.send_realtime_input(
+                                    video=types.Blob(data=jpeg_bytes, mime_type="image/jpeg")
+                                )
+                            last_sent_frame_seq = frame_seq
+                            last_video_sent = now
+                            if force_refresh:
+                                with self._state_lock:
+                                    self._force_frame_refresh = False
+                            if not self._logged_first_video_sent:
+                                self._logged_first_video_sent = True
+                                self.get_logger().info(
+                                    f"Streaming live annotated camera frames to Gemini Live "
+                                    f"({1.0 / self.video_period_sec:.2f} fps, source={frame_src})."
+                                )
+
+                # 2. Silent biomechanical hallmarks + repetition statistics update
+                if self._client_content_supported and (
+                    (not sent_initial_ctx) or (now - self._last_input_tx_time) > 1.5
+                ):
+                    snapshot, priority_key = self._build_live_context_snapshot()
+                    should_send_ctx = bool(snapshot) and (
+                        not sent_initial_ctx
+                        or priority_key != last_priority_key
+                        or (snapshot != last_ctx_text and (now - last_ctx_sent) >= self.telemetry_interval_sec)
+                    )
+                    if should_send_ctx:
+                        try:
+                            async with send_lock:
+                                await session.send_client_content(
+                                    turns=types.Content(
+                                        role="user",
+                                        parts=[types.Part(text=f"[LIVE_WORKOUT_TELEMETRY] {snapshot}")],
+                                    ),
+                                    turn_complete=False,
+                                )
+                            sent_initial_ctx = True
+                            last_ctx_sent = now
+                            last_ctx_text = snapshot
+                            last_priority_key = priority_key
+                        except Exception as exc:
+                            self._client_content_supported = False
+                            self.get_logger().warn(
+                                f"Disabling background send_client_content updates ({exc}); "
+                                "live video frames remain active."
+                            )
+
+            await asyncio.sleep(0.4)
 
     async def _receive_loop(self, session):
         # CRITICAL: google-genai's session.receive() stops iterating after each turn_complete;
