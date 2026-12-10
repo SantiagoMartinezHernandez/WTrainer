@@ -25,6 +25,7 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from std_msgs.msg import Bool, String, UInt8MultiArray
 from trainerbot_rehab.laptop.voice_commands import (
     command_from_words,
+    is_analysis_request,
     is_confirmation,
     mentioned_exercise,
 )
@@ -44,31 +45,42 @@ except ImportError:
 
 
 SYSTEM_INSTRUCTION = (
+    "LANGUAGE RULE (MANDATORY): RESPOND IN ENGLISH ONLY. Always interpret user speech as English and "
+    "always speak and transcribe strictly in English. Never switch to Spanish, German, or any other "
+    "language even if accents or room noise resemble another language. "
     "You are TrainerBot, a warm, safety-first physical rehabilitation personal trainer "
     "running on a TurtleBot3 Burger. You assist wheelchair users or individuals with lower-limb "
-    "hemiplegia with upper-body and core exercises: Pull-ups, Dips, Seated Forward Lean, "
-    "Left/Right Elbow Flexion, and Seated Shoulder Raise. "
+    "hemiplegia with upper-body and core exercises: Pull-ups (pull_up), Dips (dip), Seated Forward Lean "
+    "(core_reach), Left Elbow Flexion (left_elbow_flexion), Right Elbow Flexion (right_elbow_flexion), "
+    "Seated Shoulder Raise (shoulder_abduction), and Seated Core Reach (seated_core_lean). "
     "Rules: (1) Safety and proper posture ALWAYS matter more than finishing repetitions; "
     "(2) Keep spoken replies concise (1-3 sentences) and encouraging; "
     "(3) If asked to suggest a routine, ask what the user wants to focus on today; if they name an "
-    "exercise (e.g. pull-ups, dips, pushups, or forward lean), state its key upper-body/core benefits "
-    "briefly and invite them to confirm (say yes/confirm) to start; "
-    "(4) Answer general questions about form details, estimated calories burned, or muscle sensations concisely; "
+    "exercise, state its key upper-body/core benefits briefly and invite them to confirm to start; "
+    "when the user confirms or asks to start an exercise, ALWAYS call start_exercise(exercise_id) "
+    "immediately so the robot and GUI start together; "
+    "(4) When the user asks to stop, pause, finish, or end the exercise/session, ALWAYS call stop_exercise() "
+    "immediately; when they ask to start or pause auto-framing, call set_auto_framing(enabled); "
+    "(5) Only call analyze_workout_buffer(include_frames=True) when the user explicitly asks about their "
+    "form, posture, camera view, landmarks/hallmarks, rep count, pace, or performance — do not claim "
+    "or comment on camera frames unless asked; "
+    "(6) Answer general questions about form details, estimated calories burned, or muscle sensations concisely; "
     "if the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
-    "(5) Never ask for or store personally identifiable medical data; "
-    "(6) You also receive live annotated camera frames showing the user with green MediaPipe pose landmark "
-    "overlays, plus silent [LIVE_WORKOUT_TELEMETRY] updates containing the active exercise, measured joint "
-    "angles, biomechanical posture hallmarks (torso tilt, spine lean, elbow flare, shoulder shrug, camera "
-    "distance), repetition counts, rep durations/pauses, and active form warnings. Never narrate silent "
-    "frames or telemetry updates unprompted — only speak when the user talks or sends a prompt. When asked "
-    "about form, hallmarks, posture, or repetition statistics, combine what you see on the camera frame with "
-    "the measured telemetry in 1-3 concise, encouraging sentences."
+    "(7) Never ask for or store personally identifiable medical data."
 )
 
-STOP_WORDS = frozenset({
-    "stop", "halt", "pause", "freeze", "quit", "cancel", "enough", "para", "alto",
-    "abort", "end", "finish", "wait", "quiet", "silence",
-})
+STOP_WORDS = frozenset({"stop", "halt", "freeze", "abort"})
+
+_VALID_EXERCISES = (
+    "pull_up",
+    "dip",
+    "core_reach",
+    "left_elbow_flexion",
+    "right_elbow_flexion",
+    "shoulder_abduction",
+    "seated_core_lean",
+)
+_VALID_EXERCISE_SET = frozenset(_VALID_EXERCISES)
 
 WAKE_WORDS = frozenset({
     "turtle", "turtles", "turtlebot", "tertle", "turtel", "turdle", "tortle",
@@ -126,6 +138,7 @@ def build_live_workout_context(
     coach_warning: str,
     telemetry: dict | None,
     telemetry_age_s: float | None,
+    hallmark_history: list[dict] | None = None,
 ) -> tuple[str | None, tuple]:
     """Build a compact JSON workout context and priority change key for Gemini Live."""
     fresh_preview = (
@@ -140,8 +153,11 @@ def build_live_workout_context(
         else ""
     )
     clean_warning = coach_warning.strip() if coach_warning else ""
+    has_history = bool(hallmark_history)
 
-    if not any((active_exercise, fresh_preview, session, meaningful_rep_status, clean_warning, fresh_telemetry)):
+    if not any(
+        (active_exercise, fresh_preview, session, meaningful_rep_status, clean_warning, fresh_telemetry, has_history)
+    ):
         return None, ()
 
     ctx: dict[str, object] = {}
@@ -181,6 +197,15 @@ def build_live_workout_context(
             ]
             if durations:
                 ex_set["avg_rep_duration_s"] = round(sum(durations) / len(durations), 2)
+                ex_set["min_rep_duration_s"] = round(min(durations), 2)
+                ex_set["max_rep_duration_s"] = round(max(durations), 2)
+            pauses = [
+                float(r["pause_seconds"])
+                for r in reps
+                if isinstance(r, dict) and r.get("pause_seconds") is not None
+            ]
+            if pauses:
+                ex_set["avg_pause_s"] = round(sum(pauses) / len(pauses), 2)
             last_raw = reps[-1]
             if isinstance(last_raw, dict):
                 last_rep = {
@@ -218,6 +243,44 @@ def build_live_workout_context(
         }
         if lm_ctx:
             ctx["landmarks"] = lm_ctx
+
+    if hallmark_history:
+        hw: dict[str, object] = {
+            "samples": len(hallmark_history),
+            "detected_frames": sum(1 for h in hallmark_history if isinstance(h, dict) and h.get("detected")),
+        }
+        angles = [
+            float(h["focus_angle_deg"])
+            for h in hallmark_history
+            if isinstance(h, dict) and h.get("focus_angle_deg") is not None
+        ]
+        if angles:
+            hw["angle_min_deg"] = round(min(angles), 1)
+            hw["angle_max_deg"] = round(max(angles), 1)
+        tilts = [
+            abs(float(h["torso_tilt_deg"]))
+            for h in hallmark_history
+            if isinstance(h, dict) and h.get("torso_tilt_deg") is not None
+        ]
+        if tilts:
+            hw["max_torso_tilt_deg"] = round(max(tilts), 1)
+        flares = [
+            float(h[k])
+            for h in hallmark_history
+            if isinstance(h, dict)
+            for k in ("left_elbow_flare_deg", "right_elbow_flare_deg")
+            if h.get(k) is not None
+        ]
+        if flares:
+            hw["max_elbow_flare_deg"] = round(max(flares), 1)
+        shrugs = [
+            float(h["shoulder_shrug_ratio"])
+            for h in hallmark_history
+            if isinstance(h, dict) and h.get("shoulder_shrug_ratio") is not None
+        ]
+        if shrugs:
+            hw["max_shoulder_shrug_ratio"] = round(max(shrugs), 3)
+        ctx["hallmark_window"] = hw
 
     priority_key = (
         active_exercise.get("id") if active_exercise else None,
@@ -274,14 +337,18 @@ class GeminiLiveNode(Node):
         env_file = _load_env_safely() if cloud_requested else None
         self.declare_parameter("model", os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
         self.declare_parameter("enable_video", True)
-        self.declare_parameter("video_fps", 0.5)
-        self.declare_parameter("telemetry_interval_sec", 3.5)
+        self.declare_parameter("language_code", "en-GB")
+        self.declare_parameter("voice_name", "Kore")
+        self.declare_parameter("frame_buffer_size", 6)
+        self.declare_parameter("frame_sample_sec", 1.0)
+        self.declare_parameter("max_analysis_frames", 4)
         self.model = str(self.get_parameter("model").value)
         self.enable_video = bool(self.get_parameter("enable_video").value)
-        self.video_period_sec = 1.0 / max(0.1, min(2.0, float(self.get_parameter("video_fps").value)))
-        self.telemetry_interval_sec = max(
-            1.5, min(15.0, float(self.get_parameter("telemetry_interval_sec").value))
-        )
+        self.language_code = str(self.get_parameter("language_code").value).strip()
+        self.voice_name = str(self.get_parameter("voice_name").value).strip()
+        self.frame_buffer_size = max(2, min(12, int(self.get_parameter("frame_buffer_size").value)))
+        self.frame_sample_sec = max(0.25, min(5.0, float(self.get_parameter("frame_sample_sec").value)))
+        self.max_analysis_frames = max(1, min(4, int(self.get_parameter("max_analysis_frames").value)))
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
         # Publishers
@@ -295,6 +362,7 @@ class GeminiLiveNode(Node):
         )
         self.coach_msg_pub = self.create_publisher(String, "/trainerbot/coach_message", 10)
         self.voice_cmd_pub = self.create_publisher(String, "/trainerbot/voice_command", 10)
+        self.selected_game_pub = self.create_publisher(String, "/trainerbot/selected_game", 10)
         self.user_transcript_pub = self.create_publisher(String, "/trainerbot/user_transcript", 10)
         self.sound_pub = self.create_publisher(String, "/trainerbot/play_sound", 10)
         self.follow_pub = self.create_publisher(Bool, "/trainerbot/follow_enable", 10)
@@ -354,7 +422,17 @@ class GeminiLiveNode(Node):
         self._logged_first_frame = False
         self._logged_first_video_sent = False
         self._client_content_supported = True
+        self._use_language_code = True
+        self._tools_supported = True
         self._force_frame_refresh = False
+        self._frame_buffer: collections.deque[tuple[float, str, str, float | None]] = collections.deque(
+            maxlen=self.frame_buffer_size
+        )
+        self._last_frame_sample_ts = 0.0
+        self._hallmark_buffer: collections.deque[tuple[float, dict]] = collections.deque(maxlen=12)
+        self._last_hallmark_sample_ts = 0.0
+        self._last_burst_queued_ts = 0.0
+        self._last_burst_sent_ts = 0.0
         self._mic_active = False
         self._prompt_active_until = 0.0
         self._reply_allowed_until = 0.0
@@ -528,8 +606,8 @@ class GeminiLiveNode(Node):
             self._enqueue("text", text)
 
     def _on_landmarks(self, msg: String):
-        # Cache latest anonymized telemetry locally; _vision_context_loop sends it silently
-        # on changes / intervals without interrupting user speech.
+        # Cache latest anonymized telemetry and keep a lightweight ring buffer of landmarks
+        # for on-demand biomechanical hallmark analysis.
         try:
             data = json.loads(msg.data)
         except Exception:
@@ -539,6 +617,9 @@ class GeminiLiveNode(Node):
             with self._state_lock:
                 self._latest_telemetry = data
                 self._latest_telemetry_ts = now
+                if (now - self._last_hallmark_sample_ts) >= 0.5:
+                    self._hallmark_buffer.append((now, dict(data)))
+                    self._last_hallmark_sample_ts = now
 
     def _on_exercise_preview(self, msg: String):
         try:
@@ -551,10 +632,11 @@ class GeminiLiveNode(Node):
         img_b64 = data.get("image")
         has_img = isinstance(img_b64, str) and bool(img_b64)
         ex_id = data.get("exercise_id")
+        angle_deg = data.get("angle_degrees")
         meta = {
             "source": "exercise",
             "status": data.get("status"),
-            "angle_deg": data.get("angle_degrees"),
+            "angle_deg": angle_deg,
             "exercise_id": ex_id,
         }
         first_frame = False
@@ -562,17 +644,26 @@ class GeminiLiveNode(Node):
             self._latest_exercise_preview_ts = now if (has_img or ex_id) else 0.0
             self._latest_preview_meta = meta
             self._latest_preview_meta_ts = now
+            if angle_deg is not None and (now - self._last_hallmark_sample_ts) >= 0.5:
+                try:
+                    self._hallmark_buffer.append((now, {"detected": True, "focus_angle_deg": float(angle_deg)}))
+                    self._last_hallmark_sample_ts = now
+                except (TypeError, ValueError):
+                    pass
             if has_img:
                 self._latest_frame_b64 = img_b64
                 self._latest_frame_source = "exercise"
                 self._latest_frame_ts = now
                 self._latest_frame_seq += 1
+                if (now - self._last_frame_sample_ts) >= self.frame_sample_sec:
+                    self._frame_buffer.append((now, "exercise", img_b64, angle_deg))
+                    self._last_frame_sample_ts = now
                 if not self._logged_first_frame:
                     self._logged_first_frame = True
                     first_frame = True
         if first_frame:
             self.get_logger().info(
-                "Receiving live annotated camera frames (/trainerbot/exercises/preview)."
+                "Buffered camera frames ready (/trainerbot/exercises/preview)."
             )
 
     def _on_elbow_preview(self, msg: String):
@@ -585,10 +676,11 @@ class GeminiLiveNode(Node):
         now = time.monotonic()
         img_b64 = data.get("image")
         has_img = isinstance(img_b64, str) and bool(img_b64)
+        angle_deg = data.get("focus_angle_deg")
         meta = {
             "source": "vision",
             "status": data.get("status"),
-            "angle_deg": data.get("focus_angle_deg"),
+            "angle_deg": angle_deg,
             "exercise_id": data.get("exercise_id"),
             "follow_active": data.get("follow_active"),
         }
@@ -598,17 +690,26 @@ class GeminiLiveNode(Node):
                 return
             self._latest_preview_meta = meta
             self._latest_preview_meta_ts = now
+            if angle_deg is not None and (now - self._last_hallmark_sample_ts) >= 0.5:
+                try:
+                    self._hallmark_buffer.append((now, {"detected": True, "focus_angle_deg": float(angle_deg)}))
+                    self._last_hallmark_sample_ts = now
+                except (TypeError, ValueError):
+                    pass
             if has_img:
                 self._latest_frame_b64 = img_b64
                 self._latest_frame_source = "vision"
                 self._latest_frame_ts = now
                 self._latest_frame_seq += 1
+                if (now - self._last_frame_sample_ts) >= self.frame_sample_sec:
+                    self._frame_buffer.append((now, "vision", img_b64, angle_deg))
+                    self._last_frame_sample_ts = now
                 if not self._logged_first_frame:
                     self._logged_first_frame = True
                     first_frame = True
         if first_frame:
             self.get_logger().info(
-                "Receiving live annotated camera frames (/trainerbot/elbow_preview)."
+                "Buffered camera frames ready (/trainerbot/elbow_preview)."
             )
 
     def _on_exercise_session(self, msg: String):
@@ -628,6 +729,7 @@ class GeminiLiveNode(Node):
         if isinstance(data, dict):
             with self._state_lock:
                 self._active_exercise = data if data.get("id") or data.get("name") else None
+            self._pending_exercise = None
 
     def _on_rep_status(self, msg: String):
         text = msg.data.strip()
@@ -638,6 +740,40 @@ class GeminiLiveNode(Node):
         text = msg.data.strip()
         with self._state_lock:
             self._latest_coach_warning = text
+
+    def _sample_buffered_frames(
+        self, max_frames: int | None = None, max_age_s: float = 15.0
+    ) -> list[tuple[str, bytes]]:
+        """Decode up to `max_frames` evenly-spaced recent frames from the local buffer."""
+        limit = max(1, min(4, int(max_frames or self.max_analysis_frames)))
+        now = time.monotonic()
+        with self._state_lock:
+            fresh = [
+                (src, b64)
+                for ts, src, b64, _ in self._frame_buffer
+                if (now - ts) <= max_age_s and b64
+            ]
+            if not fresh and self._latest_frame_b64 and (now - self._latest_frame_ts) <= max_age_s:
+                fresh = [(self._latest_frame_source or "camera", self._latest_frame_b64)]
+        if not fresh:
+            return []
+        if len(fresh) > limit:
+            if limit == 1:
+                chosen = [fresh[-1]]
+            else:
+                indices = sorted({round(i * (len(fresh) - 1) / (limit - 1)) for i in range(limit)})
+                chosen = [fresh[idx] for idx in indices]
+        else:
+            chosen = fresh
+        decoded: list[tuple[str, bytes]] = []
+        for src, b64 in chosen:
+            try:
+                raw = base64.b64decode(b64)
+            except Exception:
+                continue
+            if raw:
+                decoded.append((src, raw))
+        return decoded
 
     def _build_live_context_snapshot(self) -> tuple[str | None, tuple]:
         now = time.monotonic()
@@ -650,6 +786,9 @@ class GeminiLiveNode(Node):
             coach_warning = self._latest_coach_warning
             telemetry = dict(self._latest_telemetry) if self._latest_telemetry else None
             telemetry_age_s = (now - self._latest_telemetry_ts) if self._latest_telemetry_ts else None
+            hallmark_history = [
+                dict(item) for ts, item in self._hallmark_buffer if (now - ts) <= 15.0
+            ]
         return build_live_workout_context(
             active_exercise=active_exercise,
             preview_meta=preview_meta,
@@ -659,6 +798,7 @@ class GeminiLiveNode(Node):
             coach_warning=coach_warning,
             telemetry=telemetry,
             telemetry_age_s=telemetry_age_s,
+            hallmark_history=hallmark_history or None,
         )
 
     def _enqueue(self, kind: str, payload: object):
@@ -673,6 +813,60 @@ class GeminiLiveNode(Node):
     def _run_async_loop(self):
         asyncio.run(self._session_manager())
 
+    def _build_tool_declarations(self):
+        return [
+            types.FunctionDeclaration(
+                name="start_exercise",
+                description="Start a TrainerBot rehabilitation exercise on the robot and dashboard GUI.",
+                parameters={
+                    "type": "OBJECT",
+                    "properties": {
+                        "exercise_id": {
+                            "type": "STRING",
+                            "enum": list(_VALID_EXERCISES),
+                            "description": "Exercise ID to start on the robot and dashboard.",
+                        }
+                    },
+                    "required": ["exercise_id"],
+                },
+            ),
+            types.FunctionDeclaration(
+                name="stop_exercise",
+                description="Stop or finish the active exercise and pause robot movement.",
+                parameters={"type": "OBJECT", "properties": {}},
+            ),
+            types.FunctionDeclaration(
+                name="set_auto_framing",
+                description="Enable or pause autonomous TurtleBot person framing.",
+                parameters={
+                    "type": "OBJECT",
+                    "properties": {
+                        "enabled": {
+                            "type": "BOOLEAN",
+                            "description": "True to start auto-framing, False to pause.",
+                        }
+                    },
+                    "required": ["enabled"],
+                },
+            ),
+            types.FunctionDeclaration(
+                name="analyze_workout_buffer",
+                description=(
+                    "Fetch recent buffered camera frames, posture hallmarks, and repetition stats "
+                    "when the user asks about form, posture, camera view, or reps."
+                ),
+                parameters={
+                    "type": "OBJECT",
+                    "properties": {
+                        "include_frames": {
+                            "type": "BOOLEAN",
+                            "description": "Whether to attach recent buffered camera frames.",
+                        }
+                    },
+                },
+            ),
+        ]
+
     def _build_live_config(self):
         cfg_kwargs = {
             "response_modalities": [types.Modality.AUDIO],
@@ -680,6 +874,18 @@ class GeminiLiveNode(Node):
             "output_audio_transcription": types.AudioTranscriptionConfig(),
             "system_instruction": types.Content(parts=[types.Part(text=SYSTEM_INSTRUCTION)]),
         }
+        if hasattr(types, "SpeechConfig"):
+            speech_kwargs = {}
+            if hasattr(types, "VoiceConfig") and hasattr(types, "PrebuiltVoiceConfig") and self.voice_name:
+                speech_kwargs["voice_config"] = types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=self.voice_name)
+                )
+            if self._use_language_code and self.language_code:
+                speech_kwargs["language_code"] = self.language_code
+            if speech_kwargs:
+                cfg_kwargs["speech_config"] = types.SpeechConfig(**speech_kwargs)
+        if self._tools_supported and hasattr(types, "Tool") and hasattr(types, "FunctionDeclaration"):
+            cfg_kwargs["tools"] = [types.Tool(function_declarations=self._build_tool_declarations())]
         if hasattr(types, "SessionResumptionConfig"):
             cfg_kwargs["session_resumption"] = types.SessionResumptionConfig(
                 handle=self._resumption_handle
@@ -739,17 +945,13 @@ class GeminiLiveNode(Node):
                         )
                     send_lock = asyncio.Lock()
                     sender = asyncio.create_task(self._send_loop(session, send_lock))
-                    receiver = asyncio.create_task(self._receive_loop(session))
-                    vision_task = asyncio.create_task(self._vision_context_loop(session, send_lock))
-                    try:
-                        done, pending = await asyncio.wait(
-                            [sender, receiver], return_when=asyncio.FIRST_COMPLETED
-                        )
-                    finally:
-                        vision_task.cancel()
+                    receiver = asyncio.create_task(self._receive_loop(session, send_lock))
+                    done, pending = await asyncio.wait(
+                        [sender, receiver], return_when=asyncio.FIRST_COMPLETED
+                    )
                     for task in pending:
                         task.cancel()
-                    await asyncio.gather(vision_task, *pending, return_exceptions=True)
+                    await asyncio.gather(*pending, return_exceptions=True)
                     for task in done:
                         exc = task.exception()
                         if exc is not None:
@@ -758,6 +960,7 @@ class GeminiLiveNode(Node):
                         self._backoff_sec = 2.0
             except Exception as exc:
                 err_lower = str(exc).lower()
+                quick_fail = (time.monotonic() - connect_started) < 5.0
                 if any(tok in err_lower for tok in ("429", "quota", "resource_exhausted", "rate")):
                     self._quota_limited = True
                     self._cooldown_until = time.monotonic() + 60.0
@@ -766,6 +969,20 @@ class GeminiLiveNode(Node):
                     self.get_logger().warn(f"Gemini quota/rate limit — 60s cooldown: {exc}")
                     self.user_transcript_pub.publish(
                         String(data="Gemini quota cooldown (60s) — using Offline Vosk")
+                    )
+                elif quick_fail and self._use_language_code and any(
+                    tok in err_lower for tok in ("language_code", "speech_config")
+                ):
+                    self._use_language_code = False
+                    self.get_logger().warn(
+                        f"Gemini rejected speech_config/language_code ({exc}); retrying with prompt language lock."
+                    )
+                elif quick_fail and self._tools_supported and any(
+                    tok in err_lower for tok in ("tool", "function_declaration")
+                ):
+                    self._tools_supported = False
+                    self.get_logger().warn(
+                        f"Gemini rejected function declarations ({exc}); retrying with local voice commands only."
                     )
                 else:
                     self.gemini_online_pub.publish(Bool(data=False))
@@ -788,6 +1005,26 @@ class GeminiLiveNode(Node):
                         self.gemini_online_pub.publish(Bool(data=True))
                         self._set_ai_state("idle")
 
+    async def _send_buffered_frames_locked(self, session, max_frames: int | None = None) -> int:
+        """Send evenly sampled frames from the local ring buffer under `send_lock`."""
+        if not self.enable_video:
+            return 0
+        frames = self._sample_buffered_frames(max_frames=max_frames)
+        sent = 0
+        for _src, jpeg_bytes in frames:
+            await session.send_realtime_input(
+                video=types.Blob(data=jpeg_bytes, mime_type="image/jpeg")
+            )
+            sent += 1
+        if sent:
+            self._last_burst_sent_ts = time.monotonic()
+            if not self._logged_first_video_sent:
+                self._logged_first_video_sent = True
+                self.get_logger().info(
+                    f"Sent {sent} buffered annotated camera frame(s) to Gemini Live on demand."
+                )
+        return sent
+
     async def _send_loop(self, session, send_lock):
         loop = asyncio.get_running_loop()
         while not self._stop_event.is_set() and self._should_be_connected():
@@ -803,72 +1040,17 @@ class GeminiLiveNode(Node):
                     await session.send_realtime_input(
                         audio=types.Blob(data=payload, mime_type="audio/pcm;rate=16000")
                     )
-                elif kind == "text":
-                    await session.send_realtime_input(text=str(payload))
-                elif kind == "audio_end":
-                    await session.send_realtime_input(audio_stream_end=True)
-
-    async def _vision_context_loop(self, session, send_lock):
-        """Stream throttled camera frames and silent workout telemetry in parallel."""
-        last_sent_frame_seq = -1
-        last_video_sent = 0.0
-        last_ctx_sent = 0.0
-        last_ctx_text = ""
-        last_priority_key = None
-        sent_initial_ctx = False
-
-        while not self._stop_event.is_set() and self._should_be_connected():
-            now = time.monotonic()
-            if not self._ai_speaking:
-                # 1. Throttled annotated JPEG frame (hallmarks already drawn on frame)
-                if self.enable_video:
-                    with self._state_lock:
-                        frame_seq = self._latest_frame_seq
-                        frame_b64 = self._latest_frame_b64
-                        frame_ts = self._latest_frame_ts
-                        frame_src = self._latest_frame_source
-                        force_refresh = self._force_frame_refresh
-
-                    frame_fresh = bool(frame_b64) and (now - frame_ts) <= 10.0
-                    due = (
-                        frame_seq != last_sent_frame_seq
-                        and (last_video_sent == 0.0 or (now - last_video_sent) >= self.video_period_sec)
-                    )
-                    if frame_fresh and (force_refresh or due):
-                        try:
-                            jpeg_bytes = base64.b64decode(frame_b64)
-                        except Exception:
-                            jpeg_bytes = b""
-                        if jpeg_bytes:
-                            async with send_lock:
-                                await session.send_realtime_input(
-                                    video=types.Blob(data=jpeg_bytes, mime_type="image/jpeg")
-                                )
-                            last_sent_frame_seq = frame_seq
-                            last_video_sent = now
-                            if force_refresh:
-                                with self._state_lock:
-                                    self._force_frame_refresh = False
-                            if not self._logged_first_video_sent:
-                                self._logged_first_video_sent = True
-                                self.get_logger().info(
-                                    f"Streaming live annotated camera frames to Gemini Live "
-                                    f"({1.0 / self.video_period_sec:.2f} fps, source={frame_src})."
-                                )
-
-                # 2. Silent biomechanical hallmarks + repetition statistics update
-                if self._client_content_supported and (
-                    (not sent_initial_ctx) or (now - self._last_input_tx_time) > 1.5
-                ):
-                    snapshot, priority_key = self._build_live_context_snapshot()
-                    should_send_ctx = bool(snapshot) and (
-                        not sent_initial_ctx
-                        or priority_key != last_priority_key
-                        or (snapshot != last_ctx_text and (now - last_ctx_sent) >= self.telemetry_interval_sec)
-                    )
-                    if should_send_ctx:
-                        try:
-                            async with send_lock:
+                elif kind == "analysis_burst":
+                    now = time.monotonic()
+                    if (now - self._last_burst_sent_ts) > 4.0:
+                        await self._send_buffered_frames_locked(
+                            session, max_frames=self.max_analysis_frames
+                        )
+                    include_tel = isinstance(payload, dict) and payload.get("include_telemetry", True)
+                    if include_tel and self._client_content_supported:
+                        snapshot, _ = self._build_live_context_snapshot()
+                        if snapshot:
+                            try:
                                 await session.send_client_content(
                                     turns=types.Content(
                                         role="user",
@@ -876,20 +1058,89 @@ class GeminiLiveNode(Node):
                                     ),
                                     turn_complete=False,
                                 )
-                            sent_initial_ctx = True
-                            last_ctx_sent = now
-                            last_ctx_text = snapshot
-                            last_priority_key = priority_key
-                        except Exception as exc:
-                            self._client_content_supported = False
-                            self.get_logger().warn(
-                                f"Disabling background send_client_content updates ({exc}); "
-                                "live video frames remain active."
-                            )
+                            except Exception as exc:
+                                self._client_content_supported = False
+                                self.get_logger().warn(
+                                    f"Disabling silent send_client_content telemetry ({exc})."
+                                )
+                elif kind == "text":
+                    text = str(payload)
+                    lower = text.lower()
+                    with self._state_lock:
+                        force_refresh = self._force_frame_refresh
+                        self._force_frame_refresh = False
+                    if force_refresh or "more details" in lower or any(
+                        tok in lower for tok in ("form", "posture", "camera", "hallmark", "reps")
+                    ):
+                        await self._send_buffered_frames_locked(session, max_frames=3)
+                    await session.send_realtime_input(text=text)
+                elif kind == "audio_end":
+                    await session.send_realtime_input(audio_stream_end=True)
 
-            await asyncio.sleep(0.4)
+    async def _handle_tool_call(self, session, send_lock, tool_call):
+        calls = getattr(tool_call, "function_calls", None) or []
+        if not calls:
+            return
+        responses = []
+        for call in calls:
+            name = getattr(call, "name", "")
+            args = getattr(call, "args", None) or {}
+            call_id = getattr(call, "id", None)
+            resp: dict[str, object]
+            if name == "start_exercise":
+                exercise_id = str(args.get("exercise_id", "")).strip().lower()
+                if exercise_id in _VALID_EXERCISE_SET:
+                    self._pending_exercise = None
+                    self.selected_game_pub.publish(String(data=exercise_id))
+                    self.get_logger().info(
+                        f"Gemini tool start_exercise -> /trainerbot/selected_game: {exercise_id}"
+                    )
+                    resp = {"started": True, "exercise_id": exercise_id}
+                else:
+                    resp = {"started": False, "error": f"Unknown exercise_id: {exercise_id}"}
+            elif name == "stop_exercise":
+                self._pending_exercise = None
+                self.follow_pub.publish(Bool(data=False))
+                self.selected_game_pub.publish(String(data="no_game"))
+                self.get_logger().info(
+                    "Gemini tool stop_exercise -> /trainerbot/selected_game: no_game"
+                )
+                resp = {"stopped": True}
+            elif name == "set_auto_framing":
+                enabled = bool(args.get("enabled", True))
+                cmd = "start_follower" if enabled else "stop_follower"
+                self.selected_game_pub.publish(String(data=cmd))
+                self.get_logger().info(
+                    f"Gemini tool set_auto_framing -> /trainerbot/selected_game: {cmd}"
+                )
+                resp = {"auto_framing_enabled": enabled}
+            elif name == "analyze_workout_buffer":
+                include_frames = bool(args.get("include_frames", True))
+                sent_count = 0
+                if include_frames and (time.monotonic() - self._last_burst_sent_ts) > 4.0:
+                    async with send_lock:
+                        sent_count = await self._send_buffered_frames_locked(
+                            session, max_frames=self.max_analysis_frames
+                        )
+                snapshot, _ = self._build_live_context_snapshot()
+                telemetry_obj = (
+                    json.loads(snapshot)
+                    if snapshot
+                    else {"status": "No recent workout data yet"}
+                )
+                resp = {"frames_sent": sent_count, "telemetry": telemetry_obj}
+            else:
+                resp = {"error": f"Unknown tool: {name}"}
 
-    async def _receive_loop(self, session):
+            responses.append(
+                types.FunctionResponse(id=call_id, name=name, response=resp)
+            )
+
+        if responses:
+            async with send_lock:
+                await session.send_tool_response(function_responses=responses)
+
+    async def _receive_loop(self, session, send_lock):
         # CRITICAL: google-genai's session.receive() stops iterating after each turn_complete;
         # loop continuously so the WebSocket stays open across all conversation turns!
         while not self._stop_event.is_set() and self._should_be_connected():
@@ -907,6 +1158,10 @@ class GeminiLiveNode(Node):
                 if go_away is not None:
                     self.get_logger().info("Gemini GoAway received — reconnecting seamlessly with session handle.")
                     return
+
+                tool_call = getattr(response, "tool_call", None)
+                if tool_call is not None:
+                    await self._handle_tool_call(session, send_lock, tool_call)
 
                 content = getattr(response, "server_content", None)
                 if not content:
@@ -970,6 +1225,12 @@ class GeminiLiveNode(Node):
                         joined_reply = _join_tx_chunks(self._output_tx_buf)
                         if joined_reply:
                             self.coach_msg_pub.publish(String(data=joined_reply))
+                            with self._state_lock:
+                                idle_now = self._active_exercise is None
+                            if idle_now:
+                                proposed = mentioned_exercise(_tokenize(joined_reply.lower()))
+                                if proposed:
+                                    self._pending_exercise = proposed
                     elif len(self._pending_output_tx) < 40:
                         self._pending_output_tx.append(raw_out)
 
@@ -1039,6 +1300,13 @@ class GeminiLiveNode(Node):
                     if joined_reply:
                         self.coach_msg_pub.publish(String(data=joined_reply))
             self.user_transcript_pub.publish(String(data=f"[WAKE] {transcript}"))
+            if (
+                not is_offline
+                and is_analysis_request(lower_tx, tokens)
+                and (now - self._last_burst_queued_ts) > 5.0
+            ):
+                self._last_burst_queued_ts = now
+                self._enqueue("analysis_burst", {"include_telemetry": True})
             matched = self._detect_voice_commands(
                 lower_tx, tokens, streaming=streaming, is_offline=is_offline
             )
@@ -1058,6 +1326,14 @@ class GeminiLiveNode(Node):
             return
 
         self.user_transcript_pub.publish(String(data=transcript))
+        now = time.monotonic()
+        if (
+            not is_offline
+            and is_analysis_request(lower_tx, tokens)
+            and (now - self._last_burst_queued_ts) > 5.0
+        ):
+            self._last_burst_queued_ts = now
+            self._enqueue("analysis_burst", {"include_telemetry": True})
         matched = self._detect_voice_commands(
             lower_tx, tokens, streaming=streaming, is_offline=is_offline
         )
@@ -1086,7 +1362,10 @@ class GeminiLiveNode(Node):
             cmd = "stop"
         elif not is_offline:
             explicit_start = any(w in tokens for w in ("start", "begin", "launch"))
-            if self._pending_exercise and is_confirmation(tokens):
+            if self._pending_exercise and (
+                is_confirmation(tokens)
+                or (explicit_start and not mentioned_exercise(tokens))
+            ):
                 cmd = self._pending_exercise
                 self._pending_exercise = None
             else:

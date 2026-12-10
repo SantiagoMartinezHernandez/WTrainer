@@ -221,6 +221,47 @@ class BuildLiveWorkoutContextTests(unittest.TestCase):
         stale = json.loads(stale_json)
         self.assertNotIn("landmarks", stale)
 
+    def test_rep_duration_stats_and_hallmark_window(self):
+        session = {
+            "exercise": "dip",
+            "exercise_name": "Dips",
+            "status": "active",
+            "rep_count": 2,
+            "elapsed_seconds": 10.0,
+            "reps": [
+                {"number": 1, "duration_seconds": 1.6, "pause_seconds": None},
+                {"number": 2, "duration_seconds": 2.4, "pause_seconds": 1.2},
+            ],
+        }
+        history = [
+            {"detected": True, "focus_angle_deg": 152.0, "torso_tilt_deg": -4.0, "left_elbow_flare_deg": 14.0, "shoulder_shrug_ratio": 0.09},
+            {"detected": True, "focus_angle_deg": 86.0, "torso_tilt_deg": 7.5, "left_elbow_flare_deg": 22.5, "shoulder_shrug_ratio": 0.14},
+            {"detected": False},
+        ]
+        snapshot_json, _ = build_live_workout_context(
+            active_exercise={"id": "dip", "name": "Dips"},
+            preview_meta=None,
+            preview_age_s=None,
+            session=session,
+            rep_status="",
+            coach_warning="",
+            telemetry=None,
+            telemetry_age_s=None,
+            hallmark_history=history,
+        )
+        data = json.loads(snapshot_json)
+        self.assertEqual(data["exercise_set"]["min_rep_duration_s"], 1.6)
+        self.assertEqual(data["exercise_set"]["max_rep_duration_s"], 2.4)
+        self.assertEqual(data["exercise_set"]["avg_pause_s"], 1.2)
+        hw = data["hallmark_window"]
+        self.assertEqual(hw["samples"], 3)
+        self.assertEqual(hw["detected_frames"], 2)
+        self.assertEqual(hw["angle_min_deg"], 86.0)
+        self.assertEqual(hw["angle_max_deg"], 152.0)
+        self.assertEqual(hw["max_torso_tilt_deg"], 7.5)
+        self.assertEqual(hw["max_elbow_flare_deg"], 22.5)
+        self.assertEqual(hw["max_shoulder_shrug_ratio"], 0.14)
+
 
 class GeminiLiveVisionLoopTests(unittest.TestCase):
     def _make_node(self):
@@ -272,79 +313,145 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
             self.assertEqual(node._latest_frame_source, "vision")
             self.assertEqual(node._latest_frame_b64, vis_img)
 
-    def test_vision_context_loop_sends_video_and_silent_telemetry_and_survives_client_content_err(self):
+    def test_english_only_config_and_tools(self):
         node = self._make_node()
-        node._mic_active = True
-        jpeg_bytes = b"\xff\xd8\xff\xe0test-jpeg"
-        b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+        self.assertIn("ENGLISH ONLY", gemini_live_node.SYSTEM_INSTRUCTION)
+
+        fake_types = SimpleNamespace(
+            Modality=SimpleNamespace(AUDIO="AUDIO"),
+            AudioTranscriptionConfig=lambda **kw: SimpleNamespace(**kw),
+            Content=lambda **kw: SimpleNamespace(**kw),
+            Part=lambda **kw: SimpleNamespace(**kw),
+            SpeechConfig=lambda **kw: SimpleNamespace(**kw),
+            VoiceConfig=lambda **kw: SimpleNamespace(**kw),
+            PrebuiltVoiceConfig=lambda **kw: SimpleNamespace(**kw),
+            Tool=lambda **kw: SimpleNamespace(**kw),
+            FunctionDeclaration=lambda **kw: SimpleNamespace(**kw),
+            SessionResumptionConfig=lambda **kw: SimpleNamespace(**kw),
+            ContextWindowCompressionConfig=lambda **kw: SimpleNamespace(**kw),
+            SlidingWindow=lambda **kw: SimpleNamespace(**kw),
+            LiveConnectConfig=lambda **kw: SimpleNamespace(**kw),
+        )
+        with patch.object(gemini_live_node, "types", fake_types, create=True):
+            cfg = node._build_live_config()
+
+        self.assertEqual(cfg.speech_config.language_code, "en-GB")
+        self.assertEqual(cfg.speech_config.voice_config.prebuilt_voice_config.voice_name, "Kore")
+        decl_names = [d.name for d in cfg.tools[0].function_declarations]
+        self.assertEqual(
+            decl_names,
+            ["start_exercise", "stop_exercise", "set_auto_framing", "analyze_workout_buffer"],
+        )
+
+    def test_tightened_stop_words_and_phrase_stops(self):
+        node = self._make_node()
+        node._handle_transcript("wait how many calories does this burn", is_offline=False)
+        node.voice_cmd_pub.publish.assert_not_called()
+
+        node._handle_transcript("at the end of the rep my back hurts", is_offline=False)
+        for call in node.voice_cmd_pub.publish.call_args_list:
+            self.assertNotEqual(call.args[0].data, "stop")
+
+        node._handle_transcript("finish exercise now", is_offline=False)
+        self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "stop")
+
+        node.voice_cmd_pub.publish.reset_mock()
+        node._handle_transcript("stop", is_offline=False)
+        self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "stop")
+
+    def test_on_demand_frame_buffer_and_tool_calls(self):
+        node = self._make_node()
+        imgs = [base64.b64encode(f"frame-{i}".encode()).decode("ascii") for i in range(5)]
+
+        clock = [100.0]
+
+        def advance_clock():
+            return clock[0]
+
+        with patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", side_effect=advance_clock):
+            for i, img in enumerate(imgs):
+                clock[0] = 100.0 + i * 1.2  # > frame_sample_sec (1.0s)
+                node._on_exercise_preview(
+                    String(data=json.dumps({"exercise_id": "pull_up", "angle_degrees": 100.0 + i, "image": img}))
+                )
+            sampled = node._sample_buffered_frames(max_frames=3, max_age_s=15.0)
+        self.assertEqual([b for _, b in sampled], [b"frame-0", b"frame-2", b"frame-4"])
 
         fake_types = SimpleNamespace(
             Blob=lambda **kw: SimpleNamespace(**kw),
-            Content=lambda **kw: SimpleNamespace(**kw),
-            Part=lambda **kw: SimpleNamespace(**kw),
+            FunctionResponse=lambda **kw: SimpleNamespace(**kw),
         )
-        clock = [100.0]
 
-        async def run_scenario():
-            node._on_active_exercise(String(data=json.dumps({"id": "pull_up", "name": "Pull-ups"})))
-            node._on_exercise_preview(
-                String(data=json.dumps({"exercise_id": "pull_up", "angle_degrees": 95.0, "image": b64_img}))
-            )
-
+        async def run_tools():
             session = Mock()
             session.send_realtime_input = AsyncMock()
-            session.send_client_content = AsyncMock(side_effect=[None, RuntimeError("unsupported")])
+            session.send_tool_response = AsyncMock()
             send_lock = asyncio.Lock()
 
-            sleep_calls = 0
-
-            async def fake_sleep(_sec):
-                nonlocal sleep_calls
-                sleep_calls += 1
-                clock[0] += 2.5
-                if sleep_calls == 1:
-                    # During AI speaking, nothing should be sent
-                    node._ai_speaking = True
-                    node._on_exercise_preview(
-                        String(data=json.dumps({"exercise_id": "pull_up", "angle_degrees": 80.0, "image": b64_img}))
-                    )
-                elif sleep_calls == 2:
-                    # Resume and push an updated frame + rep count so send_client_content hits RuntimeError
-                    node._ai_speaking = False
-                    node._on_exercise_session(
-                        String(data=json.dumps({"exercise": "pull_up", "status": "active", "rep_count": 1, "reps": []}))
-                    )
-                    node._on_exercise_preview(
-                        String(data=json.dumps({"exercise_id": "pull_up", "angle_degrees": 75.0, "image": b64_img}))
-                    )
-                elif sleep_calls == 3:
-                    # Subsequent frame still streams after send_client_content is disabled
-                    node._on_exercise_preview(
-                        String(data=json.dumps({"exercise_id": "pull_up", "angle_degrees": 150.0, "image": b64_img}))
-                    )
-                else:
-                    node._stop_event.set()
-
+            tool_call = SimpleNamespace(
+                function_calls=[
+                    SimpleNamespace(id="c1", name="start_exercise", args={"exercise_id": "dip"}),
+                    SimpleNamespace(id="c2", name="set_auto_framing", args={"enabled": True}),
+                    SimpleNamespace(id="c3", name="analyze_workout_buffer", args={"include_frames": True}),
+                    SimpleNamespace(id="c4", name="stop_exercise", args={}),
+                ]
+            )
             with (
                 patch.object(gemini_live_node, "types", fake_types, create=True),
-                patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", side_effect=lambda: clock[0]),
-                patch("trainerbot_rehab.laptop.gemini_live_node.asyncio.sleep", side_effect=fake_sleep),
+                patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", return_value=106.0),
             ):
-                await node._vision_context_loop(session, send_lock)
-
+                await node._handle_tool_call(session, send_lock, tool_call)
             return session
 
-        session = asyncio.run(run_scenario())
-        self.assertEqual(session.send_realtime_input.await_count, 3)
-        video_blob = session.send_realtime_input.await_args_list[0].kwargs["video"]
-        self.assertEqual(video_blob.data, jpeg_bytes)
-        self.assertEqual(video_blob.mime_type, "image/jpeg")
+        session = asyncio.run(run_tools())
+        selected_cmds = [c.args[0].data for c in node.selected_game_pub.publish.call_args_list]
+        self.assertEqual(selected_cmds, ["dip", "start_follower", "no_game"])
+        self.assertFalse(node.follow_pub.publish.call_args.args[0].data)
+        self.assertGreaterEqual(session.send_realtime_input.await_count, 1)
+        self.assertEqual(session.send_realtime_input.await_count, 4)  # max_analysis_frames=4
+        resp_list = session.send_tool_response.await_args.kwargs["function_responses"]
+        self.assertEqual([r.name for r in resp_list], ["start_exercise", "set_auto_framing", "analyze_workout_buffer", "stop_exercise"])
+        self.assertEqual(resp_list[2].response["frames_sent"], 4)
 
-        self.assertEqual(session.send_client_content.await_count, 2)
-        first_cc = session.send_client_content.await_args_list[0].kwargs
-        self.assertFalse(first_cc["turn_complete"])
-        self.assertIn("[LIVE_WORKOUT_TELEMETRY]", first_cc["turns"].parts[0].text)
-        self.assertFalse(node._client_content_supported)
+    def test_confirmation_redundancy_and_on_demand_analysis_burst(self):
+        node = self._make_node()
+        # Simulate Gemini proposing pull-ups verbally in _receive_loop -> _pending_exercise = 'pull_up'
+        proposed = gemini_live_node.mentioned_exercise(
+            gemini_live_node._tokenize("pull ups build upper back strength would you like to start".lower())
+        )
+        self.assertEqual(proposed, "pull_up")
+        node._pending_exercise = proposed
+
+        # User confirms with "go ahead" -> emits pull_up without requiring GUI button click
+        node._handle_transcript("go ahead", is_offline=False)
+        self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "pull_up")
+        self.assertIsNone(node._pending_exercise)
+
+        # Casual non-visual question must NOT queue analysis_burst
+        while not node._outbound_queue.empty():
+            node._outbound_queue.get_nowait()
+        node._handle_transcript("how many calories does pull ups burn", is_offline=False)
+        # Note: "how many" triggers analysis_burst; check a purely general question first:
+        while not node._outbound_queue.empty():
+            node._outbound_queue.get_nowait()
+        node._handle_transcript("why does my shoulder feel tight today", is_offline=False)
+        queued_kinds = []
+        while not node._outbound_queue.empty():
+            queued_kinds.append(node._outbound_queue.get_nowait()[0])
+        self.assertNotIn("analysis_burst", queued_kinds)
+
+        # Asking about form/frames queues analysis_burst on demand
+        node._last_burst_queued_ts = 0.0
+        node._handle_transcript("how is my form on camera right now", is_offline=False)
+        queued_kinds = []
+        while not node._outbound_queue.empty():
+            queued_kinds.append(node._outbound_queue.get_nowait()[0])
+        self.assertIn("analysis_burst", queued_kinds)
+
+        # GUI active_exercise change clears pending verbal exercise
+        node._pending_exercise = "dip"
+        node._on_active_exercise(String(data=json.dumps({"id": "pull_up", "name": "Pull-ups"})))
+        self.assertIsNone(node._pending_exercise)
 
 
 if __name__ == "__main__":

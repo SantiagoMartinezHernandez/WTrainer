@@ -413,7 +413,7 @@
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/exercises/preview",
         "rosType": "std_msgs/msg/String",
-        "throttle": 0,
+        "throttle": 200,
         "queue": 1,
         "qos": "auto",
         "qosReliability": "reliable",
