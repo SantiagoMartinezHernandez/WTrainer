@@ -39,10 +39,14 @@ class VisionPoseNode(Node):
 
         self.declare_parameter("model_path", "")
         self.declare_parameter("confidence_threshold", 0.60)
-        self.declare_parameter("preview_fps", 10.0)
+        self.declare_parameter("preview_fps", 4.0)
+        self.declare_parameter("idle_infer_fps", 3.0)
+        self.declare_parameter("active_infer_fps", 8.0)
 
         self.confidence_threshold = float(self.get_parameter("confidence_threshold").value)
         self.preview_period = 1.0 / max(1.0, float(self.get_parameter("preview_fps").value))
+        self.idle_infer_period = 1.0 / max(0.5, float(self.get_parameter("idle_infer_fps").value))
+        self.active_infer_period = 1.0 / max(1.0, float(self.get_parameter("active_infer_fps").value))
 
         # State from robot/coach for HUD display
         self.active_exercise_name = "Idle"
@@ -54,6 +58,7 @@ class VisionPoseNode(Node):
         self.person_distance = None
         self.current_tilt = 0.0
         self.last_preview_time = 0.0
+        self._last_infer_time = 0.0
         self._logged_first_frame = False
         self._logged_first_person = False
 
@@ -183,6 +188,15 @@ class VisionPoseNode(Node):
         # The exercise app handles the camera stream in these modes.
         if self.active_exercise_id in EXERCISE_APP_MODES:
             return
+        now = time.monotonic()
+        min_period = (
+            self.idle_infer_period
+            if (self.active_exercise_id is None and not self.follow_enabled)
+            else self.active_infer_period
+        )
+        if (now - self._last_infer_time) < min_period:
+            return
+        self._last_infer_time = now
         np_arr = np.frombuffer(msg.data, np.uint8)
         frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR) if np_arr.size else None
         if frame is None:
@@ -237,10 +251,10 @@ class VisionPoseNode(Node):
             self.last_preview_time = now
             self._draw_hud(frame, detected, status_text)
             preview = frame
-            if w > 480:
-                scale = 480.0 / w
-                preview = cv2.resize(frame, (480, int(h * scale)))
-            ok, buf = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 50])
+            if w > 320:
+                scale = 320.0 / w
+                preview = cv2.resize(frame, (320, int(h * scale)))
+            ok, buf = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 38])
             if ok:
                 payload = {
                     "exercise_id": self.active_exercise_id,

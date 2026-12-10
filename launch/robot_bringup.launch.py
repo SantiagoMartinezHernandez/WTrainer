@@ -25,7 +25,7 @@ def generate_launch_description():
     servo_type_arg = DeclareLaunchArgument("servo_type", default_value="pwm")
     gpio_pin_arg = DeclareLaunchArgument("gpio_pin", default_value="12")
     alsa_mic_arg = DeclareLaunchArgument("alsa_mic", default_value="auto")
-    mic_gain_arg = DeclareLaunchArgument("mic_gain", default_value="14.0")
+    mic_gain_arg = DeclareLaunchArgument("mic_gain", default_value="6.0")
     mic_start_active_arg = DeclareLaunchArgument("mic_start_active", default_value="false")
     alsa_speaker_arg = DeclareLaunchArgument("alsa_speaker", default_value="auto")
     enable_speaker_arg = DeclareLaunchArgument("enable_speaker", default_value="false")
@@ -55,7 +55,7 @@ def generate_launch_description():
             "pixel_format": "mjpeg2rgb",
             "image_width": 640,
             "image_height": 480,
-            "framerate": 15.0,
+            "framerate": 10.0,
         }],
     )
 

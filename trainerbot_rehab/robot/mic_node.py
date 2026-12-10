@@ -56,7 +56,7 @@ class MicNode(Node):
         self.declare_parameter("chunk_ms", 100)
         self.declare_parameter("echo_holdoff_sec", 0.15)
         self.declare_parameter("start_active", False)
-        self.declare_parameter("software_gain", 14.0)
+        self.declare_parameter("software_gain", 6.0)
 
         requested_dev = str(self.get_parameter("alsa_device").value)
         self.alsa_device = _resolve_alsa_device(requested_dev)
@@ -133,10 +133,10 @@ class MicNode(Node):
                         pcm = array.array("h")
                         pcm.frombytes(data[:usable])
                         raw_peak = max((abs(s) for s in pcm), default=0)
-                        # Soft AGC: lift quiet room speech up to ~50% full scale without blasting silence
+                        # Soft AGC: lift speech (peak >= 190) to ~14000 without blasting quiet room floor (~75-135)
                         gain = (
-                            max(self.software_gain, min(32.0, 14000.0 / raw_peak))
-                            if raw_peak >= 45
+                            max(self.software_gain, min(28.0, 14000.0 / raw_peak))
+                            if raw_peak >= 190
                             else self.software_gain
                         )
                         out_peak = 0

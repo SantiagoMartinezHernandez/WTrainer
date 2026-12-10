@@ -772,7 +772,7 @@
         "connection": "7d9dc504611d3fc2",
         "topic": "/trainerbot/elbow_preview",
         "rosType": "std_msgs/msg/String",
-        "throttle": 0,
+        "throttle": 250,
         "queue": 1,
         "qos": "auto",
         "x": 160,
