@@ -574,6 +574,80 @@
         ]
     },
     {
+        "id": "camera-tilt-up",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "542f0547fe6e7f6a",
+        "name": "Camera Up",
+        "label": "Camera Up",
+        "order": 2,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Tilt camera up 8 degrees.",
+        "icon": "",
+        "payload": "{\"data\": 8.0}",
+        "payloadType": "json",
+        "buttonColor": "#02665c",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 140,
+        "y": 900,
+        "wires": [
+            [
+                "camera-tilt-step-pub"
+            ]
+        ]
+    },
+    {
+        "id": "camera-tilt-down",
+        "type": "ui-button",
+        "z": "c3799b409478841a",
+        "group": "542f0547fe6e7f6a",
+        "name": "Camera Down",
+        "label": "Camera Down",
+        "order": 3,
+        "width": 3,
+        "height": 1,
+        "emulateClick": false,
+        "tooltip": "Tilt camera down 8 degrees.",
+        "icon": "",
+        "payload": "{\"data\": -8.0}",
+        "payloadType": "json",
+        "buttonColor": "#02665c",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "enablePointerup": false,
+        "x": 140,
+        "y": 950,
+        "wires": [
+            [
+                "camera-tilt-step-pub"
+            ]
+        ]
+    },
+    {
+        "id": "camera-tilt-step-pub",
+        "type": "ros2-publish",
+        "z": "c3799b409478841a",
+        "name": "Publish camera tilt step",
+        "connection": "7d9dc504611d3fc2",
+        "topic": "/trainerbot/camera_tilt_step",
+        "rosType": "std_msgs/msg/Float32",
+        "validation": "strict",
+        "latch": false,
+        "stamp": "off",
+        "qos": "auto",
+        "qosReliability": "reliable",
+        "qosDurability": "volatile",
+        "qosDepth": 10,
+        "allowOverride": false,
+        "x": 450,
+        "y": 925,
+        "wires": []
+    },
+    {
         "id": "exercise-session-sub",
         "type": "ros2-subscribe",
         "z": "c3799b409478841a",

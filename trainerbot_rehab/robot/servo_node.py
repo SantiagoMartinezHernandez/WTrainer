@@ -6,6 +6,8 @@ Supports both Dynamixel servos (Protocol 2.0 via dynamixel_sdk) and standard
 Applies EMA target filtering + slew-rate limiting for silky-smooth Y-axis motion.
 """
 
+import glob
+import os
 import time
 
 import rclpy
@@ -18,6 +20,86 @@ try:
     HAS_DYNAMIXEL = True
 except ImportError:
     HAS_DYNAMIXEL = False
+
+
+def _angle_to_duty_ns(angle_deg: float, min_angle: float = -45.0, max_angle: float = 45.0) -> int:
+    """Map servo angle in degrees to standard 1.0–2.0 ms PWM pulse width in nanoseconds."""
+    clamped = max(min_angle, min(max_angle, float(angle_deg)))
+    span = max(1e-6, max_angle - min_angle)
+    frac = (clamped - min_angle) / span
+    return int(round(1_000_000 + frac * 1_000_000))
+
+
+class _SysfsHwPwm:
+    """Zero-jitter Linux sysfs hardware PWM channel driver (/sys/class/pwm/pwmchip*/pwm0)."""
+
+    PERIOD_NS = 20_000_000  # 50 Hz standard hobby servo frame
+
+    def __init__(self, min_angle: float, max_angle: float):
+        self.min_angle = min_angle
+        self.max_angle = max_angle
+        self._chan_dir = None
+        self._enabled = False
+
+        for chip_dir in sorted(glob.glob("/sys/class/pwm/pwmchip*")):
+            chan_dir = os.path.join(chip_dir, "pwm0")
+            if not os.path.isdir(chan_dir):
+                export_path = os.path.join(chip_dir, "export")
+                if not os.access(export_path, os.W_OK):
+                    continue
+                try:
+                    with open(export_path, "w", encoding="ascii") as fh:
+                        fh.write("0")
+                except OSError:
+                    continue
+                for _ in range(10):
+                    if os.path.isdir(chan_dir):
+                        break
+                    time.sleep(0.02)
+            duty_path = os.path.join(chan_dir, "duty_cycle")
+            enable_path = os.path.join(chan_dir, "enable")
+            period_path = os.path.join(chan_dir, "period")
+            if not (os.path.isdir(chan_dir) and os.access(duty_path, os.W_OK) and os.access(enable_path, os.W_OK)):
+                continue
+            try:
+                with open(enable_path, "w", encoding="ascii") as fh:
+                    fh.write("0")
+                with open(period_path, "w", encoding="ascii") as fh:
+                    fh.write(str(self.PERIOD_NS))
+                with open(duty_path, "w", encoding="ascii") as fh:
+                    fh.write(str(_angle_to_duty_ns(0.0, self.min_angle, self.max_angle)))
+                with open(enable_path, "w", encoding="ascii") as fh:
+                    fh.write("1")
+                self._chan_dir = chan_dir
+                self._enabled = True
+                return
+            except OSError:
+                continue
+        raise RuntimeError("No writable /sys/class/pwm/pwmchip*/pwm0 hardware PWM device found")
+
+    def set_angle(self, angle_deg: float) -> None:
+        if not self._chan_dir:
+            return
+        duty_ns = _angle_to_duty_ns(angle_deg, self.min_angle, self.max_angle)
+        with open(os.path.join(self._chan_dir, "duty_cycle"), "w", encoding="ascii") as fh:
+            fh.write(str(duty_ns))
+        if not self._enabled:
+            with open(os.path.join(self._chan_dir, "enable"), "w", encoding="ascii") as fh:
+                fh.write("1")
+            self._enabled = True
+
+    def detach(self) -> None:
+        if not self._chan_dir or not self._enabled:
+            return
+        try:
+            with open(os.path.join(self._chan_dir, "enable"), "w", encoding="ascii") as fh:
+                fh.write("0")
+        except OSError:
+            pass
+        self._enabled = False
+
+    def close(self) -> None:
+        self.detach()
 
 
 class SmoothServoNode(Node):
@@ -70,14 +152,19 @@ class SmoothServoNode(Node):
         self.last_written_angle = None
 
         self.backend = "simulated"
+        self._pwm_kind = "simulated"
+        self._is_software_pwm = False
+        self._hw_pwm = None
         self._pwm_servo = None
         self._rpi_pwm = None
         self._pwm_detached = False
         self._settled_since = None
+        self._last_write_time = 0.0
         self._port_handler = None
         self._packet_handler = None
 
         self._init_hardware()
+        self._min_write_interval = 0.08 if self._is_software_pwm else 0.018
 
         selftest_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -112,7 +199,7 @@ class SmoothServoNode(Node):
         self.dt = 0.02
         self.timer = self.create_timer(self.dt, self._update_servo_loop)
         self.get_logger().info(
-            f"Smooth servo_node ready (backend={self.backend}, slew={self.max_deg_per_sec} deg/s)"
+            f"Smooth servo_node ready (backend={self.backend}/{self._pwm_kind}, slew={self.max_deg_per_sec} deg/s)"
         )
 
     def _init_hardware(self):
@@ -154,7 +241,33 @@ class SmoothServoNode(Node):
 
     def _init_pwm(self) -> bool:
         try:
+            self._hw_pwm = _SysfsHwPwm(self.min_angle, self.max_angle)
+            self._pwm_kind = "hw_pwm"
+            self._is_software_pwm = False
+            return True
+        except Exception as exc:
+            self.get_logger().info(f"Sysfs hw_pwm unavailable ({exc}); checking pigpio/gpiozero.")
+
+        try:
             from gpiozero import AngularServo
+            try:
+                from gpiozero.pins.pigpio import PiGPIOFactory
+                factory = PiGPIOFactory()
+                self._pwm_servo = AngularServo(
+                    self.gpio_pin,
+                    min_angle=self.min_angle,
+                    max_angle=self.max_angle,
+                    min_pulse_width=0.001,
+                    max_pulse_width=0.002,
+                    pin_factory=factory,
+                )
+                self._pwm_servo.angle = 0.0
+                self._pwm_kind = "pigpio_hw"
+                self._is_software_pwm = False
+                return True
+            except Exception:
+                pass
+
             self._pwm_servo = AngularServo(
                 self.gpio_pin,
                 min_angle=self.min_angle,
@@ -163,6 +276,11 @@ class SmoothServoNode(Node):
                 max_pulse_width=0.002,
             )
             self._pwm_servo.angle = 0.0
+            self._pwm_kind = "sw_pwm"
+            self._is_software_pwm = True
+            self.get_logger().info(
+                "Using anti-jitter throttled software PWM (for hardware silicon PWM on GPIO12 run: bash scripts/enable_hw_pwm.sh)."
+            )
             return True
         except Exception as exc:
             self.get_logger().warn(
@@ -176,6 +294,8 @@ class SmoothServoNode(Node):
             GPIO.setup(self.gpio_pin, GPIO.OUT)
             self._rpi_pwm = GPIO.PWM(self.gpio_pin, 50)
             self._rpi_pwm.start(7.5)
+            self._pwm_kind = "rpi_gpio_sw"
+            self._is_software_pwm = True
             return True
         except Exception as exc:
             self.get_logger().warn(f"RPi.GPIO PWM init failed on GPIO{self.gpio_pin}: {exc}")
@@ -226,7 +346,9 @@ class SmoothServoNode(Node):
 
     def _detach_pwm(self):
         """Stop PWM pulses once settled so software PWM doesn't buzz the servo."""
-        if self._pwm_servo is not None:
+        if self._hw_pwm is not None:
+            self._hw_pwm.detach()
+        elif self._pwm_servo is not None:
             self._pwm_servo.detach()
         elif self._rpi_pwm is not None:
             self._rpi_pwm.ChangeDutyCycle(0.0)
@@ -240,16 +362,21 @@ class SmoothServoNode(Node):
             + (1.0 - self.smooth_alpha) * self.filtered_target
         )
 
-        # 2. Slew-rate limit step size per 20 ms tick
-        max_step = self.max_deg_per_sec * self.dt
+        # 2. Slew-rate limit step size per 20 ms tick (gentle sweep during calibration)
+        active_slew = self.max_deg_per_sec
+        if self._selftest_phase != "DONE":
+            active_slew = min(active_slew, 25.0)
+        elif self._is_software_pwm:
+            active_slew = min(active_slew, 32.0)
+        max_step = active_slew * self.dt
         diff = self.filtered_target - self.current_angle
+        now = time.monotonic()
         if abs(diff) <= 0.15:
             if (
                 self._selftest_phase == "DONE"
                 and self.backend == "pwm"
                 and abs(self.target_angle - self.current_angle) <= 0.35
             ):
-                now = time.monotonic()
                 if self._settled_since is None:
                     self._settled_since = now
                 elif not self._pwm_detached and (now - self._settled_since) >= self.detach_after_sec:
@@ -260,10 +387,14 @@ class SmoothServoNode(Node):
         step = max(-max_step, min(max_step, diff))
         self.current_angle += step
 
-        # Write smooth micro-steps at 50 Hz once angle advances >= 0.15 deg
-        if self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= 0.15:
+        # Gate hardware write rate on software PWM so 20 ms pulses aren't restarted mid-frame
+        min_step = 0.55 if self._is_software_pwm else 0.15
+        if (now - self._last_write_time) >= self._min_write_interval and (
+            self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= min_step
+        ):
             self._write_hardware(self.current_angle)
             self.last_written_angle = self.current_angle
+            self._last_write_time = now
 
     def _write_hardware(self, angle_deg: float):
         self._pwm_detached = False
@@ -275,7 +406,9 @@ class SmoothServoNode(Node):
                 self._port_handler, self.dxl_id, self.ADDR_GOAL_POSITION, ticks
             )
         elif self.backend == "pwm":
-            if self._pwm_servo is not None:
+            if self._hw_pwm is not None:
+                self._hw_pwm.set_angle(angle_deg)
+            elif self._pwm_servo is not None:
                 self._pwm_servo.angle = max(self.min_angle, min(self.max_angle, angle_deg))
             elif self._rpi_pwm is not None:
                 # Map [-90..+90] deg to [2.5%..12.5%] duty cycle
@@ -292,6 +425,8 @@ class SmoothServoNode(Node):
                     self._port_handler, self.dxl_id, self.ADDR_TORQUE_ENABLE, 0
                 )
                 self._port_handler.closePort()
+            elif self._hw_pwm is not None:
+                self._hw_pwm.close()
             elif self._pwm_servo is not None:
                 self._pwm_servo.close()
             elif self._rpi_pwm is not None:

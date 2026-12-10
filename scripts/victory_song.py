@@ -52,27 +52,34 @@ NOTE_HZ = {
 
 # Classic 80s synth-brass + driving bass groove (~118 BPM):
 # (lead_note, bass_note, duration_s, boom_hit)
+# Each phrase ends its pickup ("pa-ra-ra-raaa") then drops a standalone solo "BOOOM!" hit.
 FINAL_COUNTDOWN_RIFF = [
-    # Bar 1: pa-ra-ra -> BOOMMM! (F#m)
-    ("C#5", "F#2", 0.13, False), ("B4", "F#2", 0.13, False),
-    ("C#5", "F#2", 0.48, False), ("F#4", "F#2", 0.56, True), ("REST", "F#2", 0.26, False),
-    # Bar 2: pa-ra-ra-pa-pa -> BOOMMM! (D)
-    ("D5", "D2", 0.13, False), ("C#5", "D2", 0.13, False),
-    ("D5", "D2", 0.24, False), ("C#5", "D2", 0.24, False),
-    ("B4", "D2", 0.58, True), ("REST", "D2", 0.26, False),
-    # Bar 3: pa-ra-ra -> BOOMMM! (Bm)
-    ("D5", "B1", 0.13, False), ("C#5", "B1", 0.13, False),
-    ("D5", "B1", 0.48, False), ("F#4", "B1", 0.56, True), ("REST", "B1", 0.26, False),
-    # Bar 4: turnaround -> BOOMMM! (E / C#)
-    ("B4", "E2", 0.13, False), ("A4", "E2", 0.13, False),
-    ("B4", "E2", 0.24, False), ("A4", "E2", 0.24, False),
-    ("G#4", "E2", 0.24, False), ("B4", "C#2", 0.24, False), ("A4", "C#2", 0.62, True),
-    # Phrase 2 repeat with big final F# landing BOOMMM!
-    ("C#5", "F#2", 0.13, False), ("B4", "F#2", 0.13, False),
-    ("C#5", "F#2", 0.48, False), ("F#4", "F#2", 0.56, True), ("REST", "F#2", 0.26, False),
-    ("D5", "D2", 0.13, False), ("C#5", "D2", 0.13, False),
-    ("D5", "D2", 0.24, False), ("C#5", "D2", 0.24, False),
-    ("B4", "F#2", 0.72, True),
+    # Phrase 1: pa-ra-ra-raaa -> BOOOM!
+    ("C#5", "F#2", 0.12, False), ("B4", "F#2", 0.12, False),
+    ("C#5", "F#2", 0.42, False), ("F#4", "F#2", 0.44, False),
+    ("REST", "D2", 0.44, True),
+    # Phrase 2: pa-ra-ra-pa-pa -> BOOOM!
+    ("D5", "D2", 0.12, False), ("C#5", "D2", 0.12, False),
+    ("D5", "D2", 0.22, False), ("C#5", "D2", 0.22, False),
+    ("B4", "B1", 0.46, False),
+    ("REST", "B1", 0.42, True),
+    # Phrase 3: pa-ra-ra-raaa -> BOOOM!
+    ("D5", "B1", 0.12, False), ("C#5", "B1", 0.12, False),
+    ("D5", "B1", 0.42, False), ("F#4", "B1", 0.44, False),
+    ("REST", "E2", 0.44, True),
+    # Turnaround: pa-ra-ra-pa-pa-ra-raaa -> BOOOM!
+    ("B4", "E2", 0.12, False), ("A4", "E2", 0.12, False),
+    ("B4", "E2", 0.22, False), ("A4", "E2", 0.22, False),
+    ("G#4", "E2", 0.22, False), ("B4", "C#2", 0.22, False), ("A4", "C#2", 0.50, False),
+    ("REST", "F#2", 0.44, True),
+    # Finale repeat -> big ending BOOOM!
+    ("C#5", "F#2", 0.12, False), ("B4", "F#2", 0.12, False),
+    ("C#5", "F#2", 0.42, False), ("F#4", "F#2", 0.44, False),
+    ("REST", "D2", 0.42, True),
+    ("D5", "D2", 0.12, False), ("C#5", "D2", 0.12, False),
+    ("D5", "D2", 0.22, False), ("C#5", "D2", 0.22, False),
+    ("B4", "F#2", 0.46, False),
+    ("REST", "F#2", 0.62, True),
 ]
 
 
@@ -157,7 +164,8 @@ def _synthesize_final_countdown(
         total = max(1, int(sample_rate * dur_s))
         attack = max(1, int(sample_rate * 0.016))
         release = max(1, int(sample_rate * 0.045))
-        kick_samples = int(sample_rate * 0.095)
+        is_solo_boom = boom_hit and lead_freq <= 0.0
+        kick_samples = int(sample_rate * (0.145 if is_solo_boom else 0.095))
 
         for i in range(total):
             t = i / sample_rate
@@ -186,24 +194,28 @@ def _synthesize_final_countdown(
                 # Emphasize 2nd/3rd harmonics alongside fundamental so small 4-ohm speakers punch cleanly
                 wb = 2.0 * math.pi * bass_freq * total_t
                 bass_env = min(1.0, i / max(1, int(sample_rate * 0.012)))
-                if not boom_hit and i > total - release:
+                if is_solo_boom:
+                    bass_env *= max(0.30, 1.0 - 0.55 * (i / total))
+                elif not boom_hit and i > total - release:
                     bass_env *= max(0.35, (total - i) / release)
+                bass_gain = 0.78 if is_solo_boom else 0.42
                 bass_sig = (
                     0.48 * math.sin(wb)
-                    + 0.58 * math.sin(2.0 * wb)
-                    + 0.26 * math.sin(3.0 * wb)
-                    + 0.10 * math.sin(4.0 * wb)
-                ) * bass_env * 0.52
+                    + 0.62 * math.sin(2.0 * wb)
+                    + 0.30 * math.sin(3.0 * wb)
+                    + 0.12 * math.sin(4.0 * wb)
+                ) * bass_env * bass_gain
 
             kick_sig = 0.0
             if boom_hit and i < kick_samples:
                 k_frac = i / kick_samples
-                kick_hz = 165.0 - (97.0 * (k_frac ** 0.55))
-                kick_env = math.exp(-5.0 * k_frac)
-                kick_sig = 0.65 * kick_env * math.sin(2.0 * math.pi * kick_hz * t)
+                kick_hz = (185.0 - 123.0 * (k_frac ** 0.50)) if is_solo_boom else (165.0 - 97.0 * (k_frac ** 0.55))
+                kick_env = math.exp((-3.8 if is_solo_boom else -5.0) * k_frac)
+                kick_gain = 0.92 if is_solo_boom else 0.60
+                kick_sig = kick_gain * kick_env * math.sin(2.0 * math.pi * kick_hz * t)
 
             mixed = math.tanh((lead_sig + bass_sig + kick_sig) * 1.15)
-            sample = int(max(-32767, min(32767, mixed * vol * 21000)))
+            sample = int(max(-32767, min(32767, mixed * vol * 21500)))
             frames.extend(struct.pack("<h", sample))
 
         bass_phase_t += dur_s

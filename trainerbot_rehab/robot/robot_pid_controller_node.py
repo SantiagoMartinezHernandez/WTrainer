@@ -160,6 +160,7 @@ class RobotPIDControllerNode(Node):
         self.create_subscription(Bool, "/trainerbot/follow_enable", self._follow_enable_cb, 10)
         self.create_subscription(Twist, "/trainerbot/manual_drive", self._manual_drive_cb, 1)
         self.create_subscription(Twist, "/trainerbot/base_drive", self._base_drive_cb, 1)
+        self.create_subscription(Float32, "/trainerbot/camera_tilt_step", self._tilt_step_cb, 10)
         self.create_subscription(String, "/trainerbot/active_exercise", self._exercise_config_cb, retained)
         self.create_subscription(Bool, "/trainerbot/servo_selftest_done", self._selftest_done_cb, retained)
         self.create_subscription(Int32, "/client_count", self._client_count_cb, retained)
@@ -253,6 +254,15 @@ class RobotPIDControllerNode(Node):
         self.follow_request_until = 0.0
         self.manual_linear_x, self.manual_angular_z = req
         self.manual_until = time.monotonic() + 0.6
+
+    def _tilt_step_cb(self, msg: Float32):
+        """Manual UI camera tilt nudge (+up / -down degrees) on /trainerbot/camera_tilt_step."""
+        step_deg = max(-20.0, min(20.0, float(msg.data)))
+        self.current_tilt = max(-45.0, min(45.0, self.current_tilt + step_deg))
+        self._last_tilt_time = time.monotonic() + 1.5
+        desired_tilt = float(self.current_tilt + self.tilt_offset_deg)
+        self._last_published_tilt = desired_tilt
+        self.tilt_pub.publish(Float32(data=desired_tilt))
 
     def _exercise_config_cb(self, msg: String):
         try:
