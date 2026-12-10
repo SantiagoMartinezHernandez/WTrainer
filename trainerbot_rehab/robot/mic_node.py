@@ -56,7 +56,7 @@ class MicNode(Node):
         self.declare_parameter("chunk_ms", 100)
         self.declare_parameter("echo_holdoff_sec", 0.15)
         self.declare_parameter("start_active", False)
-        self.declare_parameter("software_gain", 8.0)
+        self.declare_parameter("software_gain", 14.0)
 
         requested_dev = str(self.get_parameter("alsa_device").value)
         self.alsa_device = _resolve_alsa_device(requested_dev)
@@ -64,7 +64,7 @@ class MicNode(Node):
         self.chunk_ms = int(self.get_parameter("chunk_ms").value)
         self.echo_holdoff_sec = float(self.get_parameter("echo_holdoff_sec").value)
         self.mic_active = bool(self.get_parameter("start_active").value)
-        self.software_gain = max(1.0, min(20.0, float(self.get_parameter("software_gain").value)))
+        self.software_gain = max(1.0, min(32.0, float(self.get_parameter("software_gain").value)))
 
         # 2 bytes per S16_LE mono sample
         self.chunk_bytes = int(self.sample_rate * 2 * (self.chunk_ms / 1000.0))
@@ -128,15 +128,29 @@ class MicNode(Node):
                         self.get_logger().info(
                             f"Streaming microphone audio ({self.alsa_device}) to /trainerbot/audio_in."
                         )
-                    if self.software_gain != 1.0 and len(data) >= 2:
+                    if len(data) >= 2:
                         usable = len(data) - (len(data) % 2)
                         pcm = array.array("h")
                         pcm.frombytes(data[:usable])
-                        gain = self.software_gain
+                        raw_peak = max((abs(s) for s in pcm), default=0)
+                        # Soft AGC: lift quiet room speech up to ~50% full scale without blasting silence
+                        gain = (
+                            max(self.software_gain, min(32.0, 14000.0 / raw_peak))
+                            if raw_peak >= 45
+                            else self.software_gain
+                        )
+                        out_peak = 0
                         for idx, sample in enumerate(pcm):
                             scaled = int(sample * gain)
-                            pcm[idx] = 32767 if scaled > 32767 else (-32768 if scaled < -32768 else scaled)
+                            clamped = 32767 if scaled > 32767 else (-32768 if scaled < -32768 else scaled)
+                            pcm[idx] = clamped
+                            if abs(clamped) > out_peak:
+                                out_peak = abs(clamped)
                         out_bytes = pcm.tobytes()
+                        self.get_logger().info(
+                            f"Mic audio active (raw_peak={raw_peak}, agc={gain:.1f}x, out_peak={out_peak})",
+                            throttle_duration_sec=8.0,
+                        )
                     else:
                         out_bytes = data
                     msg = UInt8MultiArray()

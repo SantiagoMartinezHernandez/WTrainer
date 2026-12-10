@@ -51,15 +51,20 @@ SYSTEM_INSTRUCTION = (
 
 STOP_WORDS = frozenset({
     "stop", "halt", "pause", "freeze", "quit", "cancel", "enough", "para", "alto",
+    "abort", "end", "finish", "wait", "quiet", "silence",
 })
 
 WAKE_WORDS = frozenset({
     "turtle", "turtles", "turtlebot", "tertle", "turtel", "turdle", "tortle",
     "tirtle", "toddle", "total", "hurdle", "myrtle", "curdle", "girdle",
-    "portal", "trainerbot", "coach",
+    "tortoise", "terrible", "trouble", "table", "bottle", "title", "battle", "rattle",
+    "portal", "trainerbot", "trainer", "robot", "bot", "buddy", "coach", "hello", "hey",
 })
 
-WAKE_PHRASES = ("turtle bot", "trainer bot")
+WAKE_PHRASES = (
+    "turtle bot", "trainer bot", "hey bot", "hey coach", "hey robot",
+    "hey turtle", "hi turtle", "ok turtle", "hello bot",
+)
 
 
 def _tokenize(lower_text: str) -> list[str]:
@@ -165,6 +170,8 @@ class GeminiLiveNode(Node):
         self._backoff_sec = 2.0
         self._last_wake_chime = 0.0
         self._last_offline_stop = 0.0
+        self._last_offline_cmd_time = 0.0
+        self._last_offline_cmd = ""
         self._last_partial = ""
         self._pending_audio: list[bytes] = []
         self._input_tx_buf: list[str] = []
@@ -269,8 +276,16 @@ class GeminiLiveNode(Node):
                     if partial:
                         p_lower = partial.lower()
                         p_tokens = _tokenize(p_lower)
-                        if _matches_stop_word(p_lower, p_tokens) and (time.monotonic() - self._last_offline_stop) > 1.2:
-                            self._last_offline_stop = time.monotonic()
+                        now = time.monotonic()
+                        partial_cmd = command_from_words(p_tokens)
+                        if _matches_stop_word(p_lower, p_tokens) and (now - self._last_offline_stop) > 1.2:
+                            self._last_offline_stop = now
+                            self._last_partial = ""
+                            self._vosk_recognizer.Reset()
+                            self._handle_transcript(partial, is_offline=True)
+                        elif partial_cmd and (partial_cmd != self._last_offline_cmd or (now - self._last_offline_cmd_time) > 1.8):
+                            self._last_offline_cmd = partial_cmd
+                            self._last_offline_cmd_time = now
                             self._last_partial = ""
                             self._vosk_recognizer.Reset()
                             self._handle_transcript(partial, is_offline=True)

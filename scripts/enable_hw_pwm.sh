@@ -16,6 +16,12 @@ if [[ -z "$CONFIG_FILE" ]]; then
     exit 1
 fi
 
+# Disable onboard 3.5 mm PWM audio (frees Pi hardware PWM0 for GPIO 12 servo; I2S voiceHAT audio stays ON)
+if grep -qE "^[[:space:]]*dtparam=audio=on" "$CONFIG_FILE"; then
+    echo "Switching dtparam=audio=on -> off in ${CONFIG_FILE} so hardware PWM0 is free for GPIO 12..."
+    sudo sed -i -E 's/^[[:space:]]*dtparam=audio=on.*/dtparam=audio=off/' "$CONFIG_FILE"
+fi
+
 OVERLAY_LINE="dtoverlay=pwm,pin=12,func=4"
 if grep -qE "^[[:space:]]*dtoverlay=pwm(,|$)" "$CONFIG_FILE"; then
     echo "Hardware PWM overlay already present in ${CONFIG_FILE}."
@@ -25,12 +31,12 @@ else
 fi
 
 RULE_FILE="/etc/udev/rules.d/99-pwm.rules"
-echo "Installing ${RULE_FILE} so user can access /sys/class/pwm without sudo..."
+echo "Installing ${RULE_FILE} so pwm0 is auto-exported and writable by '${SUDO_USER:-$USER}'..."
 sudo tee "$RULE_FILE" >/dev/null <<'EOF'
-SUBSYSTEM=="pwm*", PROGRAM="/bin/sh -c 'chown -R root:dialout /sys/class/pwm && chmod -R 770 /sys/class/pwm; chown -R root:dialout /sys/devices/platform/*.pwm/pwm/pwmchip* 2>/dev/null || true; chmod -R 770 /sys/devices/platform/*.pwm/pwm/pwmchip* 2>/dev/null || true'"
+SUBSYSTEM=="pwm", ACTION=="add", KERNEL=="pwmchip*", PROGRAM="/bin/sh -c 'chgrp -R dialout /sys%p && chmod -R 770 /sys%p; [ -e /sys%p/pwm0 ] || echo 0 > /sys%p/export; sleep 0.1; chgrp -R dialout /sys%p/pwm0 && chmod -R 770 /sys%p/pwm0 2>/dev/null || true'"
 EOF
 
 sudo usermod -a -G dialout "${SUDO_USER:-$USER}" 2>/dev/null || true
-sudo udevadm control --reload-rules && sudo udevadm trigger || true
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=pwm || true
 
 echo "Done! Reboot the Pi once ('sudo reboot') so servo_node switches to zero-jitter hw_pwm."

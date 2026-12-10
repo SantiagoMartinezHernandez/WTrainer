@@ -325,7 +325,7 @@ class SmoothServoNode(Node):
             if abs(self.current_angle - self.target_angle) <= 1.0:
                 if self._selftest_hold_started is None:
                     self._selftest_hold_started = now
-                elif (now - self._selftest_hold_started) >= 0.25:
+                elif (now - self._selftest_hold_started) >= (0.55 if self._is_software_pwm else 0.25):
                     down_angle = max(self.min_angle, min(self.max_angle, -self.selftest_angle_deg))
                     self.target_angle = -down_angle if self.invert else down_angle
                     self._selftest_phase = "DOWN"
@@ -334,12 +334,18 @@ class SmoothServoNode(Node):
             if abs(self.current_angle - self.target_angle) <= 1.0:
                 if self._selftest_hold_started is None:
                     self._selftest_hold_started = now
-                elif (now - self._selftest_hold_started) >= 0.25:
+                elif (now - self._selftest_hold_started) >= (0.55 if self._is_software_pwm else 0.25):
                     self.target_angle = 0.0
                     self._selftest_phase = "CENTER"
                     self._selftest_hold_started = None
         elif self._selftest_phase == "CENTER":
             if abs(self.current_angle - self.target_angle) <= 1.0:
+                if self._is_software_pwm:
+                    if self._selftest_hold_started is None:
+                        self._selftest_hold_started = now
+                        return
+                    if (now - self._selftest_hold_started) < 0.55:
+                        return
                 self._selftest_phase = "DONE"
                 self.get_logger().info("Servo startup self-test complete.")
                 self.selftest_done_pub.publish(Bool(data=True))
@@ -355,22 +361,34 @@ class SmoothServoNode(Node):
 
     def _update_servo_loop(self):
         self._advance_selftest()
+        now = time.monotonic()
 
-        # 1. EMA smooth the incoming setpoint
+        # Software PWM on Pi jitters whenever updates stair-step at high rate; send the
+        # target angle ONCE so the servo glides in one continuous stroke, then detach cleanly.
+        if self._is_software_pwm and self.backend == "pwm":
+            if self.last_written_angle is None or abs(self.target_angle - self.last_written_angle) >= 0.4:
+                self.current_angle = self.target_angle
+                self.filtered_target = self.target_angle
+                self._write_hardware(self.current_angle)
+                self.last_written_angle = self.current_angle
+                self._last_write_time = now
+            elif self._selftest_phase == "DONE" and not self._pwm_detached:
+                if self._settled_since is None:
+                    self._settled_since = now
+                elif (now - self._settled_since) >= 0.45:
+                    self._detach_pwm()
+                    self._pwm_detached = True
+            return
+
+        # Hardware PWM / Dynamixel: silky 50 Hz EMA + slew-rate interpolation
         self.filtered_target = (
             self.smooth_alpha * self.target_angle
             + (1.0 - self.smooth_alpha) * self.filtered_target
         )
 
-        # 2. Slew-rate limit step size per 20 ms tick (gentle sweep during calibration)
-        active_slew = self.max_deg_per_sec
-        if self._selftest_phase != "DONE":
-            active_slew = min(active_slew, 25.0)
-        elif self._is_software_pwm:
-            active_slew = min(active_slew, 32.0)
+        active_slew = min(self.max_deg_per_sec, 25.0) if self._selftest_phase != "DONE" else self.max_deg_per_sec
         max_step = active_slew * self.dt
         diff = self.filtered_target - self.current_angle
-        now = time.monotonic()
         if abs(diff) <= 0.15:
             if (
                 self._selftest_phase == "DONE"
@@ -387,10 +405,8 @@ class SmoothServoNode(Node):
         step = max(-max_step, min(max_step, diff))
         self.current_angle += step
 
-        # Gate hardware write rate on software PWM so 20 ms pulses aren't restarted mid-frame
-        min_step = 0.55 if self._is_software_pwm else 0.15
         if (now - self._last_write_time) >= self._min_write_interval and (
-            self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= min_step
+            self.last_written_angle is None or abs(self.current_angle - self.last_written_angle) >= 0.15
         ):
             self._write_hardware(self.current_angle)
             self.last_written_angle = self.current_angle
