@@ -429,8 +429,24 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
         self.assertEqual([r.name for r in resp_list], ["start_exercise", "set_auto_framing", "analyze_workout_buffer", "stop_exercise"])
         self.assertEqual(resp_list[2].response["frames_sent"], 4)
 
-    def test_confirmation_redundancy_and_on_demand_analysis_burst(self):
+    def test_confirmation_redundancy_and_no_prompt_bounce(self):
         node = self._make_node()
+        # Sub-word BPE chunks must join without bogus spaces
+        self.assertEqual(
+            gemini_live_node._join_tx_chunks(["St", "op", " the", " exer", "cise"]),
+            "Stop the exercise",
+        )
+        self.assertEqual(
+            gemini_live_node._join_tx_chunks(["Ye", "s,", " pull", " ups"]),
+            "Yes, pull ups",
+        )
+
+        # Idle audio_interrupt must NOT mute the upcoming AI response
+        node._ai_speaking = False
+        node._drop_current_ai_turn = False
+        node._on_audio_interrupt(Bool(data=True))
+        self.assertFalse(node._drop_current_ai_turn)
+
         # Simulate Gemini proposing pull-ups verbally in _receive_loop -> _pending_exercise = 'pull_up'
         proposed = gemini_live_node.mentioned_exercise(
             gemini_live_node._tokenize("pull ups build upper back strength would you like to start".lower())
@@ -443,26 +459,23 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
         self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "pull_up")
         self.assertIsNone(node._pending_exercise)
 
-        # Casual non-visual question must NOT queue analysis_burst
+        # Online voice requests for routine / details / form must NOT bounce to voice_cmd_pub or analysis_burst
+        node.voice_cmd_pub.publish.reset_mock()
         while not node._outbound_queue.empty():
             node._outbound_queue.get_nowait()
-        node._handle_transcript("how many calories does pull ups burn", is_offline=False)
-        # Note: "how many" triggers analysis_burst; check a purely general question first:
-        while not node._outbound_queue.empty():
-            node._outbound_queue.get_nowait()
-        node._handle_transcript("why does my shoulder feel tight today", is_offline=False)
+        for phrase in ("suggest a routine", "explain how to do this", "how is my form on camera right now"):
+            node._handle_transcript(phrase, is_offline=False)
+        node.voice_cmd_pub.publish.assert_not_called()
         queued_kinds = []
         while not node._outbound_queue.empty():
             queued_kinds.append(node._outbound_queue.get_nowait()[0])
         self.assertNotIn("analysis_burst", queued_kinds)
 
-        # Asking about form/frames queues analysis_burst on demand
-        node._last_burst_queued_ts = 0.0
-        node._handle_transcript("how is my form on camera right now", is_offline=False)
-        queued_kinds = []
-        while not node._outbound_queue.empty():
-            queued_kinds.append(node._outbound_queue.get_nowait()[0])
-        self.assertIn("analysis_burst", queued_kinds)
+        # Offline mode MUST still dispatch routine/details via voice_cmd_pub
+        node._handle_transcript("suggest a routine", is_offline=True)
+        self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "suggest_routine")
+        node._handle_transcript("explain details", is_offline=True)
+        self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "more_details")
 
         # GUI active_exercise change clears pending verbal exercise
         node._pending_exercise = "dip"
@@ -558,6 +571,7 @@ class SpeakerInterruptTests(unittest.TestCase):
     def test_interrupt_mutes_stale_pcm_terminates_tts_and_keeps_speech_lock(self):
         sp = self._make_speaker()
         sp._speech_lock.acquire()
+        sp._active_sources = 1
         fake_tts = Mock()
         fake_tts.poll.return_value = None
         sp._tts_procs.append(fake_tts)
@@ -566,12 +580,16 @@ class SpeakerInterruptTests(unittest.TestCase):
 
         with patch("trainerbot_rehab.robot.speaker_node.time.monotonic", side_effect=[50.0, 50.1, 50.6]):
             sp._on_interrupt(Bool(data=True))
+            sp.busy_pub.publish.assert_not_called()  # Keeps speaker_busy=True while worker cleans up
             sp._on_pcm_chunk(UInt8MultiArray(data=[1, 2, 3, 4]))  # Dropped during 0.45s mute window
             self.assertTrue(sp._pcm_queue.empty())
             self.assertTrue(sp._tts_queue.empty())
             sp._on_pcm_chunk(UInt8MultiArray(data=[5, 6, 7, 8]))  # Accepted after mute expires
             self.assertFalse(sp._pcm_queue.empty())
 
+        sp._active_sources = 0
+        sp._on_interrupt(Bool(data=True))
+        self.assertFalse(sp.busy_pub.publish.call_args.args[0].data)
         fake_tts.terminate.assert_called_once()
         self.assertTrue(sp._speech_lock.locked())  # Never released cross-thread
         sp._speech_lock.release()

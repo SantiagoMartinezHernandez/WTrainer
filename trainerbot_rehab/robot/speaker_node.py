@@ -275,8 +275,12 @@ class SpeakerNode(Node):
                     except Exception:
                         pass
             self._tts_procs.clear()
-        # Only owning worker threads release _speech_lock so two audio streams never overlap.
-        self.busy_pub.publish(Bool(data=False))
+        # Only owning worker threads release _speech_lock so two audio streams never overlap,
+        # and speaker_busy stays True until active processes actually finish exiting.
+        with self._busy_lock:
+            is_idle = self._active_sources == 0
+        if is_idle:
+            self.busy_pub.publish(Bool(data=False))
 
     def _open_aplay(self):
         if self.use_pulse:

@@ -154,9 +154,9 @@ class ExerciseNode(Node):
             preview["session_id"] = self.current_set.session_id
         if frame is not None:
             height, width = frame.shape[:2]
-            if width > 480:
-                frame = cv2.resize(frame, (480, round(height * 480 / width)))
-            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 50])
+            if width > 360:
+                frame = cv2.resize(frame, (360, round(height * 360 / width)))
+            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 38])
             if ok:
                 # Base64 lets the JPEG travel as text alongside the angle in one JSON message.
                 preview["image"] = base64.b64encode(jpeg).decode("ascii")

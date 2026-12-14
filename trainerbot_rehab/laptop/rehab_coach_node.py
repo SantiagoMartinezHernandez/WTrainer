@@ -82,6 +82,7 @@ class RehabCoachNode(Node):
         self.latest_summary: dict = {"detected": False}
         self._startup_announced = False
         self.gemini_online = False
+        self.mic_active = False
         self._angle_window = collections.deque(maxlen=5)
         self._violation_since: dict[str, float] = {}
         self._last_stop_announce_ts = -10.0
@@ -111,6 +112,7 @@ class RehabCoachNode(Node):
         self.create_subscription(String, "/trainerbot/voice_command", self._on_voice_command, 10)
         self.create_subscription(Bool, "/trainerbot/robot_ready", self._on_robot_ready, 10)
         self.create_subscription(Bool, "/trainerbot/gemini_online", self._on_gemini_online, online_qos)
+        self.create_subscription(Bool, "/trainerbot/mic_active", self._on_mic_active, 10)
         self.active_ex_pub.publish(String(data="{}"))
 
         # Startup fallback timer so Node-RED and Pi servo self-test finish before welcome text
@@ -122,6 +124,9 @@ class RehabCoachNode(Node):
     # -----------------------------------------------------------------
     def _on_gemini_online(self, msg: Bool):
         self.gemini_online = bool(msg.data)
+
+    def _on_mic_active(self, msg: Bool):
+        self.mic_active = bool(msg.data)
 
     def _on_robot_ready(self, msg: Bool):
         if msg.data and not self._startup_announced:
@@ -481,7 +486,7 @@ class RehabCoachNode(Node):
 
     def _speak_and_display(self, text: str, use_local_tts: bool = True):
         self.coach_msg_pub.publish(String(data=text))
-        if use_local_tts:
+        if use_local_tts and not (self.gemini_online and self.mic_active):
             self.tts_pub.publish(String(data=text))
 
 

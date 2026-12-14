@@ -25,7 +25,6 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from std_msgs.msg import Bool, String, UInt8MultiArray
 from trainerbot_rehab.laptop.voice_commands import (
     command_from_words,
-    is_analysis_request,
     is_confirmation,
     is_stop_phrase,
     mentioned_exercise,
@@ -50,23 +49,23 @@ SYSTEM_INSTRUCTION = (
     "always speak and transcribe strictly in English. Never switch to Spanish, German, or any other "
     "language even if accents or room noise resemble another language. "
     "You are TrainerBot, a warm, safety-first physical rehabilitation personal trainer "
-    "running on a TurtleBot3 Burger. You assist wheelchair users or individuals with lower-limb "
-    "hemiplegia with upper-body and core exercises: Pull-ups (pull_up), Dips (dip), Seated Forward Lean "
-    "(core_reach), Left Elbow Flexion (left_elbow_flexion), Right Elbow Flexion (right_elbow_flexion), "
-    "Seated Shoulder Raise (shoulder_abduction), and Seated Core Reach (seated_core_lean). "
+    "running on a TurtleBot3 Burger. When suggesting exercises or upper-limb routines, ALWAYS recommend "
+    "our primary tracked Page 1 exercises first because they include live rep counting and PDF reports: "
+    "Pull-ups (pull_up) and Dips (dip) for upper limbs, or Seated Forward Lean (core_reach) for core. "
+    "Only use Left/Right Elbow Flexion (left_elbow_flexion, right_elbow_flexion), Seated Shoulder Raise "
+    "(shoulder_abduction), or Seated Core Reach (seated_core_lean) if the user asks for them by name. "
     "Rules: (1) Safety and proper posture ALWAYS matter more than finishing repetitions; "
     "(2) Keep spoken replies concise (1-3 sentences) and encouraging; "
-    "(3) If asked to suggest a routine, ask what the user wants to focus on today; if they name an "
-    "exercise, state its key upper-body/core benefits briefly and invite them to confirm to start; "
-    "when the user confirms or asks to start an exercise, ALWAYS call start_exercise(exercise_id) "
-    "immediately so the robot and GUI start together; "
-    "(4) When the user asks to stop, pause, finish, or end the exercise/session, ALWAYS call stop_exercise() "
+    "(3) If asked to suggest a routine or upper-limb exercise, briefly state the benefits of Pull-ups or Dips "
+    "and invite them to confirm to start; as soon as the user confirms or asks to start an exercise, "
+    "ALWAYS call start_exercise(exercise_id) immediately so the robot and GUI start together; "
+    "(4) When the user asks to stop, pause, finish, or end the exercise or session, ALWAYS call stop_exercise() "
     "immediately; when they ask to start or pause auto-framing, call set_auto_framing(enabled); "
-    "(5) Only call analyze_workout_buffer(include_frames=True) when the user explicitly asks about their "
-    "form, posture, camera view, landmarks/hallmarks, rep count, pace, or performance — do not claim "
-    "or comment on camera frames unless asked; "
-    "(6) Answer general questions about form details, estimated calories burned, or muscle sensations concisely; "
-    "if the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
+    "(5) When the user asks about their current posture, form, camera view, or landmarks, call "
+    "analyze_workout_buffer(include_frames=True); when asked about repetition counts, pace, or calories "
+    "for their weight, call analyze_workout_buffer(include_frames=False) — never claim or comment on "
+    "camera frames unless asked; "
+    "(6) If the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
     "(7) Never ask for or store personally identifiable medical data."
 )
 
@@ -101,19 +100,8 @@ def _tokenize(lower_text: str) -> list[str]:
 
 
 def _join_tx_chunks(chunks: list[str]) -> str:
-    """Join streaming transcription fragments into a clean sentence without double spaces."""
-    out = ""
-    for raw in chunks:
-        if not raw or not raw.strip():
-            continue
-        if not out:
-            out = raw.lstrip()
-            continue
-        if out[-1].isspace() or raw[0].isspace() or raw[0] in ",.!?;:'\"%)]":
-            out += raw
-        else:
-            out += " " + raw
-    return re.sub(r"\s+", " ", out).strip()
+    """Join streaming sub-word transcription fragments without splitting BPE tokens."""
+    return re.sub(r"\s+", " ", "".join(c for c in chunks if c)).strip()
 
 
 _LANDMARK_CONTEXT_KEYS = (
@@ -446,6 +434,8 @@ class GeminiLiveNode(Node):
         self._last_offline_cmd_time = 0.0
         self._last_offline_cmd = ""
         self._last_partial = ""
+        self._last_coach_pub_ts = 0.0
+        self._last_user_tx_pub_ts = 0.0
         self._pending_audio: list[bytes] = []
         self._input_tx_buf: list[str] = []
         self._output_tx_buf: list[str] = []
@@ -516,6 +506,8 @@ class GeminiLiveNode(Node):
         self._mic_active = active
         self._last_partial = ""
         if active:
+            self._drop_current_ai_turn = False
+            self._suppress_ai_audio_until = 0.0
             if self._gemini_configured and not self._quota_limited:
                 # Fresh explicit mic toggle resets transient network backoff/cooldown
                 self._cooldown_until = 0.0
@@ -597,6 +589,8 @@ class GeminiLiveNode(Node):
     def _on_prompt(self, msg: String):
         text = msg.data.strip()
         if text:
+            self._drop_current_ai_turn = False
+            self._suppress_ai_audio_until = 0.0
             snapshot, _ = self._build_live_context_snapshot()
             if snapshot:
                 text = f"{text} [LIVE_WORKOUT_TELEMETRY] {snapshot}"
@@ -729,12 +723,12 @@ class GeminiLiveNode(Node):
     def _on_audio_interrupt(self, msg: Bool):
         if not msg.data:
             return
-        self._drop_current_ai_turn = True
-        self._suppress_ai_audio_until = max(self._suppress_ai_audio_until, time.monotonic() + 1.5)
         self._pending_audio.clear()
         self._pending_output_tx.clear()
         self._output_tx_buf.clear()
         if self._ai_speaking:
+            self._drop_current_ai_turn = True
+            self._suppress_ai_audio_until = max(self._suppress_ai_audio_until, time.monotonic() + 1.2)
             self._ai_speaking = False
             self._set_ai_state("interrupted")
 
@@ -1009,19 +1003,15 @@ class GeminiLiveNode(Node):
                     self.user_transcript_pub.publish(
                         String(data="Gemini quota cooldown (60s) — using Offline Vosk")
                     )
-                elif quick_fail and self._use_language_code and any(
-                    tok in err_lower for tok in ("language_code", "speech_config")
-                ):
+                elif quick_fail and self._use_language_code:
                     self._use_language_code = False
                     self.get_logger().warn(
-                        f"Gemini rejected speech_config/language_code ({exc}); retrying with prompt language lock."
+                        f"Gemini connect failed quickly ({exc}); retrying without language_code override."
                     )
-                elif quick_fail and self._tools_supported and any(
-                    tok in err_lower for tok in ("tool", "function_declaration")
-                ):
+                elif quick_fail and self._tools_supported:
                     self._tools_supported = False
                     self.get_logger().warn(
-                        f"Gemini rejected function declarations ({exc}); retrying with local voice commands only."
+                        f"Gemini connect failed quickly ({exc}); retrying without function declarations."
                     )
                 else:
                     self.gemini_online_pub.publish(Bool(data=False))
@@ -1237,6 +1227,8 @@ class GeminiLiveNode(Node):
                     )
 
                 now_media = time.monotonic()
+                if self._drop_current_ai_turn and now_media >= self._suppress_ai_audio_until:
+                    self._drop_current_ai_turn = False
                 suppressed = self._drop_current_ai_turn or (now_media < self._suppress_ai_audio_until)
                 reply_allowed = (not suppressed) and (
                     self._mic_active or (now_media <= self._reply_allowed_until)
@@ -1252,7 +1244,6 @@ class GeminiLiveNode(Node):
                                 if not self._ai_speaking:
                                     self._ai_speaking = True
                                     self._set_ai_state("speaking")
-                                    self.sound_pub.publish(String(data="ai_turn"))
                                 out_msg = UInt8MultiArray()
                                 out_msg.data = list(inline.data)
                                 self.audio_out_pub.publish(out_msg)
@@ -1272,13 +1263,16 @@ class GeminiLiveNode(Node):
                         self._output_tx_buf.append(raw_out)
                         joined_reply = _join_tx_chunks(self._output_tx_buf)
                         if joined_reply:
-                            self.coach_msg_pub.publish(String(data=joined_reply))
+                            now_tx = time.monotonic()
+                            if (now_tx - self._last_coach_pub_ts) >= 0.25:
+                                self._last_coach_pub_ts = now_tx
+                                self.coach_msg_pub.publish(String(data=joined_reply))
                             with self._state_lock:
                                 idle_now = self._active_exercise is None
                             reply_lower = joined_reply.lower()
                             if (
                                 idle_now
-                                and (time.monotonic() - self._last_stop_ts) > 5.0
+                                and (now_tx - self._last_stop_ts) > 5.0
                                 and any(
                                     cue in reply_lower
                                     for cue in ("start", "confirm", "try", "ready", "would you", "want to", "like to")
@@ -1291,6 +1285,10 @@ class GeminiLiveNode(Node):
                         self._pending_output_tx.append(raw_out)
 
                 if getattr(content, "turn_complete", False) is True:
+                    final_reply = _join_tx_chunks(self._output_tx_buf)
+                    if final_reply and not suppressed:
+                        self._last_coach_pub_ts = time.monotonic()
+                        self.coach_msg_pub.publish(String(data=final_reply))
                     self._ai_speaking = False
                     self._drop_current_ai_turn = False
                     self._pending_audio.clear()
@@ -1349,13 +1347,6 @@ class GeminiLiveNode(Node):
                     if joined_reply:
                         self.coach_msg_pub.publish(String(data=joined_reply))
             self.user_transcript_pub.publish(String(data=f"[WAKE] {transcript}"))
-            if (
-                not is_offline
-                and is_analysis_request(lower_tx, tokens)
-                and (now - self._last_burst_queued_ts) > 5.0
-            ):
-                self._last_burst_queued_ts = now
-                self._enqueue("analysis_burst", {"include_telemetry": True})
             matched = self._detect_voice_commands(
                 lower_tx, tokens, streaming=streaming, is_offline=is_offline
             )
@@ -1374,15 +1365,10 @@ class GeminiLiveNode(Node):
                 self.tts_pub.publish(String(data=prompt_msg))
             return
 
-        self.user_transcript_pub.publish(String(data=transcript))
         now = time.monotonic()
-        if (
-            not is_offline
-            and is_analysis_request(lower_tx, tokens)
-            and (now - self._last_burst_queued_ts) > 5.0
-        ):
-            self._last_burst_queued_ts = now
-            self._enqueue("analysis_burst", {"include_telemetry": True})
+        if not streaming or (now - self._last_user_tx_pub_ts) >= 0.25:
+            self._last_user_tx_pub_ts = now
+            self.user_transcript_pub.publish(String(data=transcript))
         matched = self._detect_voice_commands(
             lower_tx, tokens, streaming=streaming, is_offline=is_offline
         )
@@ -1420,8 +1406,12 @@ class GeminiLiveNode(Node):
             else:
                 raw_cmd = command_from_words(tokens)
                 mentioned = mentioned_exercise(tokens)
-                if raw_cmd in ("stop", "more_details", "suggest_routine"):
-                    cmd = raw_cmd
+                if raw_cmd == "stop":
+                    cmd = "stop"
+                elif raw_cmd in ("more_details", "suggest_routine"):
+                    # Gemini Live already hears the spoken question directly; avoid bouncing
+                    # duplicate prompts back via rehab_coach_node -> /trainerbot/gemini_prompt.
+                    cmd = None
                 elif mentioned and not explicit_start:
                     # Wait for Gemini to state benefits + user confirmation before launching
                     self._pending_exercise = mentioned
