@@ -27,6 +27,7 @@ from trainerbot_rehab.laptop.voice_commands import (
     command_from_words,
     is_analysis_request,
     is_confirmation,
+    is_stop_phrase,
     mentioned_exercise,
 )
 
@@ -401,6 +402,7 @@ class GeminiLiveNode(Node):
         self.create_subscription(String, "/trainerbot/active_exercise", self._on_active_exercise, active_ex_qos)
         self.create_subscription(String, "/trainerbot/rep_status", self._on_rep_status, 10)
         self.create_subscription(String, "/trainerbot/coach_warning", self._on_coach_warning, 10)
+        self.create_subscription(Bool, "/trainerbot/audio_interrupt", self._on_audio_interrupt, 10)
 
         self._outbound_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=300)
         self._stop_event = threading.Event()
@@ -456,6 +458,9 @@ class GeminiLiveNode(Node):
         self._resumption_handle: str | None = None
         self._quota_limited = False
         self._ai_speaking = False
+        self._drop_current_ai_turn = False
+        self._suppress_ai_audio_until = 0.0
+        self._last_stop_ts = -10.0
         self._gemini_online = False
         self._gemini_configured = bool(cloud_requested and HAS_GENAI and self.api_key and self.api_key != "your_api_key_here")
         self._vosk_lock = threading.Lock()
@@ -720,6 +725,40 @@ class GeminiLiveNode(Node):
         if isinstance(data, dict):
             with self._state_lock:
                 self._latest_session = data
+
+    def _on_audio_interrupt(self, msg: Bool):
+        if not msg.data:
+            return
+        self._drop_current_ai_turn = True
+        self._suppress_ai_audio_until = max(self._suppress_ai_audio_until, time.monotonic() + 1.5)
+        self._pending_audio.clear()
+        self._pending_output_tx.clear()
+        self._output_tx_buf.clear()
+        if self._ai_speaking:
+            self._ai_speaking = False
+            self._set_ai_state("interrupted")
+
+    def _trigger_reliable_stop(self, reason: str, transcript: str = "") -> bool:
+        """Immediately mute AI audio/text and publish deduplicated stop signals across voice & GUI."""
+        now = time.monotonic()
+        self._drop_current_ai_turn = True
+        self._suppress_ai_audio_until = max(self._suppress_ai_audio_until, now + 2.5)
+        self._ai_speaking = False
+        self._pending_exercise = None
+        self._pending_audio.clear()
+        self._pending_output_tx.clear()
+        self._output_tx_buf.clear()
+        self._reply_allowed_until = 0.0
+        if (now - self._last_stop_ts) < 1.2:
+            return False
+        self._last_stop_ts = now
+        self.interrupt_pub.publish(Bool(data=True))
+        self.follow_pub.publish(Bool(data=False))
+        self.selected_game_pub.publish(String(data="no_game"))
+        self.voice_cmd_pub.publish(String(data="stop"))
+        suffix = f": {transcript}" if transcript else ""
+        self.get_logger().info(f"{reason} RELIABLE STOP triggered{suffix}")
+        return True
 
     def _on_active_exercise(self, msg: String):
         try:
@@ -1099,12 +1138,7 @@ class GeminiLiveNode(Node):
                 else:
                     resp = {"started": False, "error": f"Unknown exercise_id: {exercise_id}"}
             elif name == "stop_exercise":
-                self._pending_exercise = None
-                self.follow_pub.publish(Bool(data=False))
-                self.selected_game_pub.publish(String(data="no_game"))
-                self.get_logger().info(
-                    "Gemini tool stop_exercise -> /trainerbot/selected_game: no_game"
-                )
+                self._trigger_reliable_stop("Gemini tool stop_exercise")
                 resp = {"stopped": True}
             elif name == "set_auto_framing":
                 enabled = bool(args.get("enabled", True))
@@ -1186,17 +1220,31 @@ class GeminiLiveNode(Node):
                         self._cmd_fired_this_turn = None
                     self._last_input_tx_time = now
                     self._input_tx_buf.append(str(in_tx.text))
+                    joined_in = _join_tx_chunks(self._input_tx_buf)
+                    in_lower = joined_in.lower()
+                    in_tokens = _tokenize(in_lower)
+                    if (
+                        not self._stop_fired_this_turn
+                        and not _matches_stop_word(in_lower, in_tokens)
+                        and not is_stop_phrase(in_tokens)
+                        and (now - self._last_stop_ts) > 1.2
+                    ):
+                        self._drop_current_ai_turn = False
                     self._handle_transcript(
-                        _join_tx_chunks(self._input_tx_buf),
+                        joined_in,
                         is_offline=False,
                         streaming=True,
                     )
 
-                reply_allowed = self._mic_active or (time.monotonic() <= self._reply_allowed_until)
+                now_media = time.monotonic()
+                suppressed = self._drop_current_ai_turn or (now_media < self._suppress_ai_audio_until)
+                reply_allowed = (not suppressed) and (
+                    self._mic_active or (now_media <= self._reply_allowed_until)
+                )
 
                 # Process ALL parts in model_turn (audio + optional text)
                 model_turn = getattr(content, "model_turn", None)
-                if model_turn and getattr(model_turn, "parts", None):
+                if not suppressed and model_turn and getattr(model_turn, "parts", None):
                     for part in model_turn.parts:
                         inline = getattr(part, "inline_data", None)
                         if inline and getattr(inline, "data", None):
@@ -1212,7 +1260,7 @@ class GeminiLiveNode(Node):
                                 self._pending_audio.append(bytes(inline.data))
 
                 out_tx = getattr(content, "output_transcription", None)
-                if out_tx and getattr(out_tx, "text", None) and out_tx.text.strip():
+                if not suppressed and out_tx and getattr(out_tx, "text", None) and out_tx.text.strip():
                     raw_out = str(out_tx.text)
                     if reply_allowed:
                         if not self._ai_speaking:
@@ -1227,8 +1275,16 @@ class GeminiLiveNode(Node):
                             self.coach_msg_pub.publish(String(data=joined_reply))
                             with self._state_lock:
                                 idle_now = self._active_exercise is None
-                            if idle_now:
-                                proposed = mentioned_exercise(_tokenize(joined_reply.lower()))
+                            reply_lower = joined_reply.lower()
+                            if (
+                                idle_now
+                                and (time.monotonic() - self._last_stop_ts) > 5.0
+                                and any(
+                                    cue in reply_lower
+                                    for cue in ("start", "confirm", "try", "ready", "would you", "want to", "like to")
+                                )
+                            ):
+                                proposed = mentioned_exercise(_tokenize(reply_lower))
                                 if proposed:
                                     self._pending_exercise = proposed
                     elif len(self._pending_output_tx) < 40:
@@ -1236,6 +1292,7 @@ class GeminiLiveNode(Node):
 
                 if getattr(content, "turn_complete", False) is True:
                     self._ai_speaking = False
+                    self._drop_current_ai_turn = False
                     self._pending_audio.clear()
                     self._pending_output_tx.clear()
                     self._output_tx_buf.clear()
@@ -1257,22 +1314,14 @@ class GeminiLiveNode(Node):
         lower_tx = transcript.lower()
         tokens = _tokenize(lower_tx)
 
-        if _matches_stop_word(lower_tx, tokens):
+        if _matches_stop_word(lower_tx, tokens) or is_stop_phrase(tokens):
             # Priority 1: immediate stop before any wake/reply handling
             if not (streaming and self._stop_fired_this_turn):
                 if streaming:
                     self._stop_fired_this_turn = True
                 if is_offline:
                     self._last_offline_stop = time.monotonic()
-                self._pending_exercise = None
-                self._pending_audio.clear()
-                self._pending_output_tx.clear()
-                self._output_tx_buf.clear()
-                self._reply_allowed_until = 0.0
-                self.interrupt_pub.publish(Bool(data=True))
-                self.follow_pub.publish(Bool(data=False))
-                self.voice_cmd_pub.publish(String(data="stop"))
-                self.get_logger().info(f"{prefix} PRIORITY STOP triggered: {transcript}")
+                self._trigger_reliable_stop(prefix, transcript)
             self.user_transcript_pub.publish(String(data=f"[STOP] {transcript}"))
             return
 
@@ -1358,7 +1407,7 @@ class GeminiLiveNode(Node):
         streaming: bool = False,
         is_offline: bool = False,
     ) -> str | None:
-        if _matches_stop_word(lower_text, tokens):
+        if _matches_stop_word(lower_text, tokens) or is_stop_phrase(tokens):
             cmd = "stop"
         elif not is_offline:
             explicit_start = any(w in tokens for w in ("start", "begin", "launch"))
@@ -1373,8 +1422,6 @@ class GeminiLiveNode(Node):
                 mentioned = mentioned_exercise(tokens)
                 if raw_cmd in ("stop", "more_details", "suggest_routine"):
                     cmd = raw_cmd
-                    if cmd == "stop":
-                        self._pending_exercise = None
                 elif mentioned and not explicit_start:
                     # Wait for Gemini to state benefits + user confirmation before launching
                     self._pending_exercise = mentioned
@@ -1382,10 +1429,20 @@ class GeminiLiveNode(Node):
                 elif explicit_start and mentioned:
                     self._pending_exercise = None
                     cmd = mentioned
+                elif raw_cmd == "start" and self._active_exercise is None:
+                    cmd = None
                 else:
                     cmd = raw_cmd
         else:
             cmd = command_from_words(tokens)
+
+        if cmd == "stop":
+            if streaming and cmd == self._cmd_fired_this_turn:
+                return cmd
+            if streaming:
+                self._cmd_fired_this_turn = cmd
+            self._trigger_reliable_stop("Voice command", lower_text)
+            return cmd
 
         if cmd:
             if streaming and cmd == self._cmd_fired_this_turn:

@@ -51,11 +51,16 @@ def generate_launch_description():
         executable="usb_cam_node_exe",
         name="usb_cam",
         output="screen",
+        respawn=True,
+        respawn_delay=2.0,
         parameters=[{
             "pixel_format": "mjpeg2rgb",
             "image_width": 640,
             "image_height": 480,
             "framerate": 10.0,
+            "auto_white_balance": True,
+            "autoexposure": True,
+            "autofocus": True,
         }],
     )
 

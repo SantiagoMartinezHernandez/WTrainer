@@ -129,6 +129,20 @@ echo " Network Mode: ${mode_label}"
 echo " Dashboard UI: ${UI_STATUS}"
 echo "============================================================"
 
+if command -v v4l2-ctl >/dev/null 2>&1 && [[ -e /dev/video0 ]]; then
+    for ctrl in \
+        auto_exposure=3 \
+        exposure_auto=3 \
+        exposure_dynamic_framerate=1 \
+        white_balance_automatic=1 \
+        white_balance_temperature_auto=1 \
+        backlight_compensation=1 \
+        focus_automatic_continuous=1 \
+        focus_auto=1; do
+        v4l2-ctl -d /dev/video0 --set-ctrl="$ctrl" >/dev/null 2>&1 || true
+    done
+fi
+
 ros2 launch trainerbot_rehab all_on_bot.launch.py enable_speaker:=true start_following:=false "$@" &
 ROS_PID=$!
 wait "$ROS_PID"

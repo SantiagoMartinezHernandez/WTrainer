@@ -139,6 +139,8 @@ class SpeakerNode(Node):
         self._pwm_backend = None
         self._aplay_proc = None
         self._aplay_lock = threading.Lock()
+        self._tts_procs: list[subprocess.Popen] = []
+        self._mute_pcm_until = 0.0
         self._speech_lock = threading.Lock()
         self._pcm_holds_lock = False
         self._busy_lock = threading.Lock()
@@ -193,6 +195,8 @@ class SpeakerNode(Node):
     def _on_pcm_chunk(self, msg: UInt8MultiArray):
         if not msg.data:
             return
+        if time.monotonic() < self._mute_pcm_until:
+            return
         if self.speaker_mode == "pwm_gpio":
             self.get_logger().info(
                 "Gemini voice audio received (full speech requires ALSA 3.5mm/amp; pwm_gpio plays chimes only).",
@@ -231,10 +235,23 @@ class SpeakerNode(Node):
         except queue.Full:
             pass
 
+    def _register_tts_procs(self, *procs):
+        with self._aplay_lock:
+            for proc in procs:
+                if proc is not None:
+                    self._tts_procs.append(proc)
+
+    def _unregister_tts_procs(self, *procs):
+        with self._aplay_lock:
+            for proc in procs:
+                if proc in self._tts_procs:
+                    self._tts_procs.remove(proc)
+
     def _on_interrupt(self, msg: Bool):
         if not msg.data:
             return
-        # Clear pending audio chunks and queued TTS phrases, then stop active aplay stream
+        # Briefly drop trailing in-flight PCM chunks and clear queues so interrupted speech stays silent
+        self._mute_pcm_until = time.monotonic() + 0.45
         while not self._pcm_queue.empty():
             try:
                 self._pcm_queue.get_nowait()
@@ -251,11 +268,14 @@ class SpeakerNode(Node):
                     self._aplay_proc.terminate()
                 except Exception:
                     pass
-                self._aplay_proc = None
-            if self._pcm_holds_lock:
-                self._speech_lock.release()
-                self._pcm_holds_lock = False
-                self._set_busy(-1)
+            for proc in self._tts_procs:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+            self._tts_procs.clear()
+        # Only owning worker threads release _speech_lock so two audio streams never overlap.
         self.busy_pub.publish(Bool(data=False))
 
     def _open_aplay(self):
@@ -345,10 +365,19 @@ class SpeakerNode(Node):
                             play_proc = subprocess.Popen(play_cmd, stdin=espeak_proc.stdout)
                             if espeak_proc.stdout:
                                 espeak_proc.stdout.close()
-                            play_proc.wait(timeout=15)
-                            espeak_proc.wait(timeout=5)
+                            self._register_tts_procs(espeak_proc, play_proc)
+                            try:
+                                play_proc.wait(timeout=15)
+                                espeak_proc.wait(timeout=5)
+                            finally:
+                                self._unregister_tts_procs(espeak_proc, play_proc)
                         elif self.tts_bin:
-                            subprocess.run([self.tts_bin, "-v", self.tts_voice, "-s", str(self.tts_speed), text], timeout=15)
+                            proc = subprocess.Popen([self.tts_bin, "-v", self.tts_voice, "-s", str(self.tts_speed), text])
+                            self._register_tts_procs(proc)
+                            try:
+                                proc.wait(timeout=15)
+                            finally:
+                                self._unregister_tts_procs(proc)
                         else:
                             self.get_logger().info(f"[TTS]: {text}")
                 except Exception as exc:
@@ -370,8 +399,12 @@ class SpeakerNode(Node):
             ap = subprocess.Popen(play_cmd, stdin=ff.stdout)
             if ff.stdout:
                 ff.stdout.close()
-            ap.wait(timeout=20)
-            ff.wait(timeout=5)
+            self._register_tts_procs(ff, ap)
+            try:
+                ap.wait(timeout=20)
+                ff.wait(timeout=5)
+            finally:
+                self._unregister_tts_procs(ff, ap)
             return ap.returncode == 0
         if self.has_mpg123:
             cmd = (
@@ -379,7 +412,14 @@ class SpeakerNode(Node):
                 if (not self.use_pulse and self.alsa_device and self.alsa_device != "default")
                 else ["mpg123", "-q", mp3_path]
             )
-            subprocess.run(cmd, timeout=20, check=True)
+            proc = subprocess.Popen(cmd)
+            self._register_tts_procs(proc)
+            try:
+                rc = proc.wait(timeout=20)
+            finally:
+                self._unregister_tts_procs(proc)
+            if rc != 0:
+                raise subprocess.CalledProcessError(rc, cmd)
             return True
         return False
 

@@ -10,15 +10,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 
-def _import_gemini_live_with_optional_ros_stubs():
-    """Import gemini_live_node cleanly even on non-ROS machines without polluting sys.modules."""
+def _import_ros_modules_with_optional_stubs():
+    """Import gemini_live_node and speaker_node cleanly even on non-ROS machines."""
     try:
         import rclpy  # noqa: F401
         from std_msgs.msg import Bool, String, UInt8MultiArray  # noqa: F401
         from rclpy.node import Node as _RosNode
+        from std_msgs.msg import Bool as _RosBool
         from std_msgs.msg import String as _RosString
+        from std_msgs.msg import UInt8MultiArray as _RosUInt8
         from trainerbot_rehab.laptop import gemini_live_node as _gl_mod
-        return _RosNode, _RosString, _gl_mod
+        from trainerbot_rehab.robot import speaker_node as _sp_mod
+        return _RosNode, _RosBool, _RosString, _RosUInt8, _gl_mod, _sp_mod
     except ModuleNotFoundError:
         pass
 
@@ -77,7 +80,8 @@ def _import_gemini_live_with_optional_ros_stubs():
     sys.modules.update(stubs)
     try:
         from trainerbot_rehab.laptop import gemini_live_node as _gl_mod
-        return _StubNode, _Msg, _gl_mod
+        from trainerbot_rehab.robot import speaker_node as _sp_mod
+        return _StubNode, _Msg, _Msg, _Msg, _gl_mod, _sp_mod
     finally:
         for k, prev in saved.items():
             if prev is None:
@@ -86,9 +90,20 @@ def _import_gemini_live_with_optional_ros_stubs():
                 sys.modules[k] = prev
 
 
-Node, String, gemini_live_node = _import_gemini_live_with_optional_ros_stubs()
+Node, Bool, String, UInt8MultiArray, gemini_live_node, speaker_node = _import_ros_modules_with_optional_stubs()
 GeminiLiveNode = gemini_live_node.GeminiLiveNode
+SpeakerNode = speaker_node.SpeakerNode
 build_live_workout_context = gemini_live_node.build_live_workout_context
+
+try:
+    import cv2  # noqa: F401
+    import numpy as np
+    from trainerbot_rehab.common.auto_luminosity import AutoLuminosity
+    HAS_CV2 = True
+except ModuleNotFoundError:
+    HAS_CV2 = False
+    np = None
+    AutoLuminosity = None
 
 
 class BuildLiveWorkoutContextTests(unittest.TestCase):
@@ -356,6 +371,7 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
         self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "stop")
 
         node.voice_cmd_pub.publish.reset_mock()
+        node._last_stop_ts = -10.0
         node._handle_transcript("stop", is_offline=False)
         self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "stop")
 
@@ -452,6 +468,113 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
         node._pending_exercise = "dip"
         node._on_active_exercise(String(data=json.dumps({"id": "pull_up", "name": "Pull-ups"})))
         self.assertIsNone(node._pending_exercise)
+
+    def test_flexible_stop_phrases_and_phantom_exercise_guards(self):
+        node = self._make_node()
+        for phrase in ("end the session", "finish the exercise", "i'm done", "stop please"):
+            with self.subTest(stop_phrase=phrase):
+                node.voice_cmd_pub.publish.reset_mock()
+                node._last_stop_ts = -10.0
+                node._handle_transcript(phrase, is_offline=False)
+                self.assertEqual(node.voice_cmd_pub.publish.call_args.args[0].data, "stop")
+
+        for non_exercise in ("my shoulder hurts today", "relax your shoulders", "let's start talking"):
+            with self.subTest(non_exercise=non_exercise):
+                node.voice_cmd_pub.publish.reset_mock()
+                node._pending_exercise = None
+                node._handle_transcript(non_exercise, is_offline=False)
+                node.voice_cmd_pub.publish.assert_not_called()
+                self.assertIsNone(node._pending_exercise)
+
+    def test_reliable_stop_deduplication_and_ai_suppression(self):
+        node = self._make_node()
+        node._ai_speaking = True
+        node._pending_audio = [b"pcm-old"]
+        node._pending_output_tx = ["old chunk"]
+        node._output_tx_buf = ["old reply"]
+
+        with patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", side_effect=[20.0, 20.5, 22.0]):
+            first = node._trigger_reliable_stop("User voice", "stop")
+            second = node._trigger_reliable_stop("Gemini tool", "stop_exercise")
+            third = node._trigger_reliable_stop("User voice", "stop again")
+
+        self.assertTrue(first)
+        self.assertFalse(second)  # Deduplicated within 1.2s window
+        self.assertTrue(third)
+        self.assertTrue(node._drop_current_ai_turn)
+        self.assertGreater(node._suppress_ai_audio_until, 20.0)
+        self.assertEqual(node.voice_cmd_pub.publish.call_count, 2)
+        self.assertEqual(node.selected_game_pub.publish.call_args.args[0].data, "no_game")
+
+
+@unittest.skipUnless(HAS_CV2, "OpenCV + NumPy required for AutoLuminosity test")
+class AutoLuminosityTests(unittest.TestCase):
+    def test_dark_bright_deadband_and_all_black_frames(self):
+        norm = AutoLuminosity()
+        black = np.zeros((64, 64, 3), dtype=np.uint8)
+        self.assertIs(norm.adjust(black), black)
+
+        dark = np.full((64, 64, 3), 35, dtype=np.uint8)
+        brightened = norm.adjust(dark)
+        self.assertGreater(float(brightened.mean()), 70.0)
+
+        norm_bright = AutoLuminosity()
+        bright = np.full((64, 64, 3), 235, dtype=np.uint8)
+        dimmed = norm_bright.adjust(bright)
+        self.assertLess(float(dimmed.mean()), 225.0)
+
+        norm_mid = AutoLuminosity()
+        mid = np.full((64, 64, 3), 125, dtype=np.uint8)
+        self.assertIs(norm_mid.adjust(mid), mid)
+
+
+class SpeakerInterruptTests(unittest.TestCase):
+    def _make_speaker(self):
+        params = {}
+
+        def declare_parameter(_self, name, default):
+            params[name] = SimpleNamespace(value=default)
+
+        def get_parameter(_self, name):
+            return params[name]
+
+        with (
+            patch.object(Node, "__init__", return_value=None),
+            patch.multiple(
+                Node,
+                declare_parameter=declare_parameter,
+                get_parameter=get_parameter,
+                create_publisher=lambda *args, **kwargs: Mock(),
+                create_subscription=Mock(),
+                get_logger=Mock(),
+                create=True,
+            ),
+            patch("trainerbot_rehab.robot.speaker_node.threading.Thread"),
+        ):
+            sp = SpeakerNode()
+        sp.get_logger = Mock()
+        return sp
+
+    def test_interrupt_mutes_stale_pcm_terminates_tts_and_keeps_speech_lock(self):
+        sp = self._make_speaker()
+        sp._speech_lock.acquire()
+        fake_tts = Mock()
+        fake_tts.poll.return_value = None
+        sp._tts_procs.append(fake_tts)
+        sp._pcm_queue.put_nowait(b"stale-pcm")
+        sp._tts_queue.put_nowait("stale-tts")
+
+        with patch("trainerbot_rehab.robot.speaker_node.time.monotonic", side_effect=[50.0, 50.1, 50.6]):
+            sp._on_interrupt(Bool(data=True))
+            sp._on_pcm_chunk(UInt8MultiArray(data=[1, 2, 3, 4]))  # Dropped during 0.45s mute window
+            self.assertTrue(sp._pcm_queue.empty())
+            self.assertTrue(sp._tts_queue.empty())
+            sp._on_pcm_chunk(UInt8MultiArray(data=[5, 6, 7, 8]))  # Accepted after mute expires
+            self.assertFalse(sp._pcm_queue.empty())
+
+        fake_tts.terminate.assert_called_once()
+        self.assertTrue(sp._speech_lock.locked())  # Never released cross-thread
+        sp._speech_lock.release()
 
 
 if __name__ == "__main__":

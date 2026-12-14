@@ -41,6 +41,8 @@ def generate_launch_description():
         additional_env=camera_env,
         name="vision_pose_node",
         output="screen",
+        respawn=True,
+        respawn_delay=2.0,
         condition=IfCondition(LaunchConfiguration("enable_vision")),
     )
 
@@ -50,6 +52,8 @@ def generate_launch_description():
         prefix=camera_python,
         additional_env=camera_env,
         output="screen",
+        respawn=True,
+        respawn_delay=2.0,
         condition=IfCondition(LaunchConfiguration("enable_vision")),
     )
 
@@ -75,7 +79,7 @@ def generate_launch_description():
         parameters=[{
             "port": 9090, "address": "127.0.0.1",
             # Tornado checks the timeout before sending its first periodic ping.
-            "websocket_ping_interval": 1.0, "websocket_ping_timeout": 4.0,
+            "websocket_ping_interval": 5.0, "websocket_ping_timeout": 20.0,
         }],
     )
 

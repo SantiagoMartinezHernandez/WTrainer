@@ -84,6 +84,7 @@ class RehabCoachNode(Node):
         self.gemini_online = False
         self._angle_window = collections.deque(maxlen=5)
         self._violation_since: dict[str, float] = {}
+        self._last_stop_announce_ts = -10.0
 
         # Publishers
         retained_state = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -257,11 +258,14 @@ class RehabCoachNode(Node):
         self._finish_session()
         self.rep_phase = "REST"
         self.follow_pub.publish(Bool(data=False))
-        self.interrupt_pub.publish(Bool(data=True))
-        self.sound_pub.publish(String(data="stop"))
         self.rep_status_pub.publish(String(data="Stopped"))
         self.warning_pub.publish(String(data="Stopped by user"))
-        self._speak_and_display(message, use_local_tts=True)
+        now = time.monotonic()
+        if (now - self._last_stop_announce_ts) > 1.5:
+            self._last_stop_announce_ts = now
+            self.interrupt_pub.publish(Bool(data=True))
+            self.sound_pub.publish(String(data="stop"))
+            self._speak_and_display(message, use_local_tts=True)
 
     # -----------------------------------------------------------------
     # Rehab-First Biomechanical Constraints & Rep Loop

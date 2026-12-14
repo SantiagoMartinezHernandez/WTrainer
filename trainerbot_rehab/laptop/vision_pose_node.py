@@ -25,6 +25,7 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float32, String
 
+from trainerbot_rehab.common.auto_luminosity import AutoLuminosity, configure_v4l2_auto_exposure
 from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary, framing_observation
 
 
@@ -62,7 +63,9 @@ class VisionPoseNode(Node):
         self._logged_first_frame = False
         self._logged_first_person = False
 
-        # MediaPipe initialization
+        # MediaPipe initialization & camera luminosity auto-focus
+        configure_v4l2_auto_exposure()
+        self.auto_luma = AutoLuminosity()
         self.mp_mode = None
         self.landmarker = None
         self.pose = None
@@ -204,6 +207,7 @@ class VisionPoseNode(Node):
             self.obs_pub.publish(lost)
             self.landmarks_pub.publish(lost)
             return
+        frame = self.auto_luma.adjust(frame)
         if not self._logged_first_frame:
             self._logged_first_frame = True
             self.get_logger().info(f"Receiving camera frames ({frame.shape[1]}x{frame.shape[0]})!")

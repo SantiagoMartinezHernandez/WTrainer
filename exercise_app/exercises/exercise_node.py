@@ -15,6 +15,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
+from trainerbot_rehab.common.auto_luminosity import AutoLuminosity
 from trainerbot_rehab.common.joint_angles import framing_observation
 
 from .arm_tracking import create_pose_detector, detect_person, measure_elbow_angles_and_draw_arms
@@ -32,6 +33,7 @@ class ExerciseNode(Node):
         # Number sets within this run so the dashboard can recognize replays even if the Pi clock changes.
         self.node_run_id = str(uuid4())
         self.set_number = 0
+        self.auto_luma = AutoLuminosity()
         self.pose_detector = None
         self.last_frame_ms = 0
         self.last_preview_slot = -1
@@ -141,6 +143,7 @@ class ExerciseNode(Node):
             if self.current_set.exercise_id != "core_reach":
                 self.publish_framing(None)
         else:
+            camera_frame = self.auto_luma.adjust(camera_frame)
             self.process_and_publish_camera_frame(camera_frame)
 
     def publish_preview(self, status, angle=None, frame=None):
