@@ -46,27 +46,21 @@ except ImportError:
 
 SYSTEM_INSTRUCTION = (
     "LANGUAGE RULE (MANDATORY): RESPOND IN ENGLISH ONLY. Always interpret user speech as English and "
-    "always speak and transcribe strictly in English. Never switch to Spanish, German, or any other "
-    "language even if accents or room noise resemble another language. "
-    "You are TrainerBot, a warm, safety-first physical rehabilitation personal trainer "
-    "running on a TurtleBot3 Burger. When suggesting exercises or upper-limb routines, ALWAYS recommend "
-    "our primary tracked Page 1 exercises first because they include live rep counting and PDF reports: "
-    "Pull-ups (pull_up) and Dips (dip) for upper limbs, or Seated Forward Lean (core_reach) for core. "
-    "Only use Left/Right Elbow Flexion (left_elbow_flexion, right_elbow_flexion), Seated Shoulder Raise "
-    "(shoulder_abduction), or Seated Core Reach (seated_core_lean) if the user asks for them by name. "
-    "Rules: (1) Safety and proper posture ALWAYS matter more than finishing repetitions; "
-    "(2) Keep spoken replies concise (1-3 sentences) and encouraging; "
-    "(3) If asked to suggest a routine or upper-limb exercise, briefly state the benefits of Pull-ups or Dips "
-    "and invite them to confirm to start; as soon as the user confirms or asks to start an exercise, "
-    "ALWAYS call start_exercise(exercise_id) immediately so the robot and GUI start together; "
-    "(4) When the user asks to stop, pause, finish, or end the exercise or session, ALWAYS call stop_exercise() "
-    "immediately; when they ask to start or pause auto-framing, call set_auto_framing(enabled); "
-    "(5) When the user asks about their current posture, form, camera view, or landmarks, call "
-    "analyze_workout_buffer(include_frames=True); when asked about repetition counts, pace, or calories "
-    "for their weight, call analyze_workout_buffer(include_frames=False) — never claim or comment on "
-    "camera frames unless asked; "
-    "(6) If the user mentions back or joint pain, tell them to stop and rest immediately and suggest gentle causes; "
-    "(7) Never ask for or store personally identifiable medical data."
+    "always speak and transcribe strictly in English. Never switch to Spanish, German, or any other language. "
+    "You are TrainerBot, a warm, safety-first physical rehabilitation personal trainer running on a TurtleBot3 Burger. "
+    "Supported exercises: Pull-ups (pull_up), Dips (dip), and Seated Forward Lean (core_reach) on the main dashboard "
+    "(which track repetitions and generate PDF reports automatically), as well as Left/Right Elbow Flexion "
+    "(left_elbow_flexion, right_elbow_flexion), Seated Shoulder Raise (shoulder_abduction), and Seated Core Reach "
+    "(seated_core_lean) when requested. "
+    "Respond naturally and concisely (1-3 spoken sentences) to whatever the user asks without following a rigid script. "
+    "Tools: call start_exercise(exercise_id) when the user asks to start or confirms an exercise; call stop_exercise() "
+    "whenever the user asks to stop, pause, finish, or end the exercise; call set_auto_framing(enabled) when asked about "
+    "tracking/framing; call analyze_workout_buffer(include_frames=True) whenever asked about current posture, form, or "
+    "what is on camera, and analyze_workout_buffer(include_frames=False) when asked about reps, pace, or calories. "
+    "HONEST POSTURE COACHING: Never claim posture looks good or perfect if the camera frames or telemetry "
+    "(detected_form_issues, torso_tilt_deg, spine_lean_deg, elbow_asymmetry_deg, shoulder_shrug_ratio, "
+    "elbow_flare_deg, head_tilt_offset) show an imbalance or fault — clearly name the specific fault you observe and "
+    "give one practical correction. Never ask for or store personally identifiable medical data."
 )
 
 STOP_WORDS = frozenset({"stop", "halt", "freeze", "abort"})
@@ -109,9 +103,11 @@ _LANDMARK_CONTEXT_KEYS = (
     "focus_angle_deg",
     "left_elbow_deg",
     "right_elbow_deg",
+    "elbow_asymmetry_deg",
     "left_elbow_flare_deg",
     "right_elbow_flare_deg",
     "shoulder_shrug_ratio",
+    "head_tilt_offset",
     "torso_tilt_deg",
     "spine_lean_deg",
     "distance_m",
@@ -233,8 +229,9 @@ def build_live_workout_context(
         if lm_ctx:
             ctx["landmarks"] = lm_ctx
 
+    hw: dict[str, object] = {}
     if hallmark_history:
-        hw: dict[str, object] = {
+        hw = {
             "samples": len(hallmark_history),
             "detected_frames": sum(1 for h in hallmark_history if isinstance(h, dict) and h.get("detected")),
         }
@@ -270,6 +267,68 @@ def build_live_workout_context(
         if shrugs:
             hw["max_shoulder_shrug_ratio"] = round(max(shrugs), 3)
         ctx["hallmark_window"] = hw
+
+    if fresh_telemetry or hallmark_history:
+        active_id = (
+            active_exercise.get("id")
+            if active_exercise
+            else (session.get("exercise") if session else None)
+        )
+        issues: list[str] = []
+        t_cur = telemetry if (fresh_telemetry and telemetry is not None) else {}
+        if fresh_telemetry and not t_cur.get("detected"):
+            issues.append("Body landmarks are partially out of frame or not clearly visible")
+        elif hallmark_history and hw.get("detected_frames", 0) < len(hallmark_history) * 0.5:
+            issues.append("Tracking lost on more than half of recent frames — check framing")
+
+        cur_tilt = abs(float(t_cur["torso_tilt_deg"])) if t_cur.get("torso_tilt_deg") is not None else None
+        hw_tilt = float(hw["max_torso_tilt_deg"]) if hw.get("max_torso_tilt_deg") is not None else None
+        if (cur_tilt is not None and cur_tilt > 12.0) or (hw_tilt is not None and hw_tilt > 14.0):
+            rep_tilt = cur_tilt if (cur_tilt is not None and cur_tilt > 12.0) else hw_tilt
+            issues.append(f"Shoulders/torso are tilted unevenly ({rep_tilt:.1f} deg off level)")
+
+        if active_id not in ("core_reach", "seated_core_lean") and t_cur.get("spine_lean_deg") is not None:
+            lean_val = abs(float(t_cur["spine_lean_deg"]))
+            if lean_val > 15.0:
+                issues.append(f"Torso is leaning off vertical ({lean_val:.1f} deg)")
+
+        if t_cur.get("elbow_asymmetry_deg") is not None:
+            asym_val = float(t_cur["elbow_asymmetry_deg"])
+            if asym_val > 20.0:
+                l_e = t_cur.get("left_elbow_deg")
+                r_e = t_cur.get("right_elbow_deg")
+                if l_e is not None and r_e is not None:
+                    issues.append(
+                        f"Left and right arms are uneven ({float(l_e):.0f} deg vs {float(r_e):.0f} deg, "
+                        f"{asym_val:.0f} deg difference)"
+                    )
+                else:
+                    issues.append(f"Left and right arms are uneven ({asym_val:.0f} deg difference)")
+
+        cur_shrug = float(t_cur["shoulder_shrug_ratio"]) if t_cur.get("shoulder_shrug_ratio") is not None else None
+        hw_shrug = float(hw["max_shoulder_shrug_ratio"]) if hw.get("max_shoulder_shrug_ratio") is not None else None
+        if (cur_shrug is not None and cur_shrug > 0.18) or (hw_shrug is not None and hw_shrug > 0.20):
+            rep_shrug = cur_shrug if (cur_shrug is not None and cur_shrug > 0.18) else hw_shrug
+            issues.append(f"Shoulders look shrugged or uneven (ratio {rep_shrug:.2f})")
+
+        if active_id != "shoulder_abduction":
+            cur_flares = [
+                float(t_cur[k])
+                for k in ("left_elbow_flare_deg", "right_elbow_flare_deg")
+                if t_cur.get(k) is not None
+            ]
+            cur_flare = max(cur_flares) if cur_flares else None
+            hw_flare = float(hw["max_elbow_flare_deg"]) if hw.get("max_elbow_flare_deg") is not None else None
+            if (cur_flare is not None and cur_flare > 45.0) or (hw_flare is not None and hw_flare > 45.0):
+                rep_flare = cur_flare if (cur_flare is not None and cur_flare > 45.0) else hw_flare
+                issues.append(f"Elbows are flaring wide ({rep_flare:.0f} deg from vertical)")
+
+        if t_cur.get("head_tilt_offset") is not None:
+            head_off = abs(float(t_cur["head_tilt_offset"]))
+            if head_off > 0.28:
+                issues.append(f"Head/neck is shifted off-center relative to shoulders (offset {head_off:.2f})")
+
+        ctx["detected_form_issues"] = issues
 
     priority_key = (
         active_exercise.get("id") if active_exercise else None,
@@ -391,6 +450,7 @@ class GeminiLiveNode(Node):
         self.create_subscription(String, "/trainerbot/rep_status", self._on_rep_status, 10)
         self.create_subscription(String, "/trainerbot/coach_warning", self._on_coach_warning, 10)
         self.create_subscription(Bool, "/trainerbot/audio_interrupt", self._on_audio_interrupt, 10)
+        self.create_subscription(Bool, "/trainerbot/speaker_busy", self._on_speaker_busy, 10)
 
         self._outbound_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=300)
         self._stop_event = threading.Event()
@@ -448,6 +508,9 @@ class GeminiLiveNode(Node):
         self._resumption_handle: str | None = None
         self._quota_limited = False
         self._ai_speaking = False
+        self._speaker_busy = False
+        self._last_speaker_busy_ts = 0.0
+        self._echo_holdoff_sec = 0.85
         self._drop_current_ai_turn = False
         self._suppress_ai_audio_until = 0.0
         self._last_stop_ts = -10.0
@@ -535,8 +598,20 @@ class GeminiLiveNode(Node):
                     self._vosk_recognizer.Reset()
         self.user_transcript_pub.publish(String(data=status))
 
+    def _on_speaker_busy(self, msg: Bool):
+        busy = bool(msg.data)
+        if busy or self._speaker_busy:
+            self._last_speaker_busy_ts = time.monotonic()
+        self._speaker_busy = busy
+
     def _on_audio_in(self, msg: UInt8MultiArray):
         if msg.data:
+            if (
+                self._ai_speaking
+                or self._speaker_busy
+                or (time.monotonic() - self._last_speaker_busy_ts) < self._echo_holdoff_sec
+            ):
+                return
             raw = bytes(msg.data)
             if not self._logged_first_audio_in:
                 self._logged_first_audio_in = True
@@ -1141,18 +1216,27 @@ class GeminiLiveNode(Node):
             elif name == "analyze_workout_buffer":
                 include_frames = bool(args.get("include_frames", True))
                 sent_count = 0
-                if include_frames and (time.monotonic() - self._last_burst_sent_ts) > 4.0:
+                if include_frames and (time.monotonic() - self._last_burst_sent_ts) > 2.0:
                     async with send_lock:
                         sent_count = await self._send_buffered_frames_locked(
                             session, max_frames=self.max_analysis_frames
                         )
+                    if sent_count > 0:
+                        await asyncio.sleep(0.15)
                 snapshot, _ = self._build_live_context_snapshot()
                 telemetry_obj = (
                     json.loads(snapshot)
                     if snapshot
                     else {"status": "No recent workout data yet"}
                 )
-                resp = {"frames_sent": sent_count, "telemetry": telemetry_obj}
+                resp = {
+                    "frames_sent": sent_count,
+                    "telemetry": telemetry_obj,
+                    "coaching_note": (
+                        "Evaluate both the attached camera frames and detected_form_issues honestly; "
+                        "point out any measured or visible posture faults directly."
+                    ),
+                }
             else:
                 resp = {"error": f"Unknown tool: {name}"}
 

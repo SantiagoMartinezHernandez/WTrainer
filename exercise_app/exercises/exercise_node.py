@@ -16,7 +16,10 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from trainerbot_rehab.common.auto_luminosity import AutoLuminosity
-from trainerbot_rehab.common.joint_angles import framing_observation
+from trainerbot_rehab.common.joint_angles import (
+    build_anonymized_landmark_summary,
+    framing_observation,
+)
 
 from .arm_tracking import create_pose_detector, detect_person, measure_elbow_angles_and_draw_arms
 from .forward_lean_angle import measure_hip_angles_and_draw_torso
@@ -44,6 +47,7 @@ class ExerciseNode(Node):
         self.session = self.create_publisher(String, "/trainerbot/exercises/session", history)
         self.preview = self.create_publisher(String, "/trainerbot/exercises/preview", 1)
         self.framing = self.create_publisher(String, "/trainerbot/target_observation", 1)
+        self.landmarks = self.create_publisher(String, "/trainerbot/anonymized_landmarks", 1)
         # Our two inputs. ROS calls on_selection when the shared choice arrives
         # and on_frame when the camera supplies a JPEG. Request the current choice at startup.
         selection = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -75,6 +79,13 @@ class ExerciseNode(Node):
             left, right = measure_elbow_angles_and_draw_arms(camera_frame, person)
             joint_name = "elbow"
             status = "Show one arm from shoulder to wrist."
+
+        # Reuse the already-detected pose landmarks to stream posture hallmarks for Gemini Live.
+        focus_joints = [11, 23, 25] if self.current_set.exercise_id == "core_reach" else [11, 13, 15]
+        summary = build_anonymized_landmark_summary(person, focus_joints, min_visibility=0.50)
+        summary["session_id"] = self.selection_id
+        summary["exercise"] = self.current_set.exercise_id
+        self.landmarks.publish(String(data=json.dumps(summary)))
 
         preview_angle = left if left is not None else right
         if left is not None:

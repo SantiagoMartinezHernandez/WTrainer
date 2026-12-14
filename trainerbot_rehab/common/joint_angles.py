@@ -151,8 +151,19 @@ def build_anonymized_landmark_summary(
         right_elbow_flare_deg = _angle_from_vertical_deg(r_sh, landmarks[14])
 
     shoulder_shrug_ratio = None
+    head_tilt_offset = None
     if _landmark_vis(l_sh) >= min_visibility and _landmark_vis(r_sh) >= min_visibility:
-        shoulder_shrug_ratio = abs(l_sh.y - r_sh.y) / max(abs(r_sh.x - l_sh.x), 1e-4)
+        sh_span = max(abs(r_sh.x - l_sh.x), 1e-4)
+        shoulder_shrug_ratio = abs(l_sh.y - r_sh.y) / sh_span
+        nose = landmarks[LANDMARK_INDICES["nose"]]
+        if _landmark_vis(nose) >= min_visibility:
+            head_tilt_offset = (nose.x - sh_mid_x) / sh_span
+
+    elbow_asymmetry_deg = (
+        abs(left_elbow_deg - right_elbow_deg)
+        if (left_elbow_deg is not None and right_elbow_deg is not None)
+        else None
+    )
 
     return {
         "detected": True,
@@ -161,9 +172,11 @@ def build_anonymized_landmark_summary(
         "focus_angle_deg": round(focus_angle_deg, 1) if focus_angle_deg is not None else None,
         "left_elbow_deg": round(left_elbow_deg, 1) if left_elbow_deg is not None else None,
         "right_elbow_deg": round(right_elbow_deg, 1) if right_elbow_deg is not None else None,
+        "elbow_asymmetry_deg": round(elbow_asymmetry_deg, 1) if elbow_asymmetry_deg is not None else None,
         "left_elbow_flare_deg": round(left_elbow_flare_deg, 1) if left_elbow_flare_deg is not None else None,
         "right_elbow_flare_deg": round(right_elbow_flare_deg, 1) if right_elbow_flare_deg is not None else None,
         "shoulder_shrug_ratio": round(shoulder_shrug_ratio, 3) if shoulder_shrug_ratio is not None else None,
+        "head_tilt_offset": round(head_tilt_offset, 3) if head_tilt_offset is not None else None,
         "torso_tilt_deg": round(torso_tilt_deg, 1),
         "spine_lean_deg": round(spine_lean_deg, 1) if hip_visible else None,
         "hip_visible": hip_visible,

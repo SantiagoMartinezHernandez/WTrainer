@@ -300,7 +300,7 @@ class SpeakerNode(Node):
     def _pcm_worker(self):
         while not self._stop_event.is_set():
             try:
-                chunk = self._pcm_queue.get(timeout=0.35)
+                chunk = self._pcm_queue.get(timeout=0.90)
             except queue.Empty:
                 # Close idle aplay stream so speaker_busy & speech_lock release cleanly
                 with self._aplay_lock:
@@ -308,7 +308,7 @@ class SpeakerNode(Node):
                         try:
                             if self._aplay_proc.stdin:
                                 self._aplay_proc.stdin.close()
-                            self._aplay_proc.wait(timeout=1.0)
+                            self._aplay_proc.wait(timeout=3.0)
                         except Exception:
                             pass
                         self._aplay_proc = None

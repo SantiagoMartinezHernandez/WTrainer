@@ -415,6 +415,7 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
             with (
                 patch.object(gemini_live_node, "types", fake_types, create=True),
                 patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", return_value=106.0),
+                patch("trainerbot_rehab.laptop.gemini_live_node.asyncio.sleep", new_callable=AsyncMock),
             ):
                 await node._handle_tool_call(session, send_lock, tool_call)
             return session
@@ -518,6 +519,100 @@ class GeminiLiveVisionLoopTests(unittest.TestCase):
         self.assertGreater(node._suppress_ai_audio_until, 20.0)
         self.assertEqual(node.voice_cmd_pub.publish.call_count, 2)
         self.assertEqual(node.selected_game_pub.publish.call_args.args[0].data, "no_game")
+
+    def test_detected_form_issues_and_landmark_asymmetry_head_tilt(self):
+        from trainerbot_rehab.common.joint_angles import build_anonymized_landmark_summary
+
+        # Build synthetic landmarks with uneven shoulders, asymmetric elbows, and shifted head
+        pts = [SimpleNamespace(x=0.5, y=0.5, visibility=0.9) for _ in range(33)]
+        pts[0] = SimpleNamespace(x=0.72, y=0.25, visibility=0.95)   # nose shifted right
+        pts[11] = SimpleNamespace(x=0.40, y=0.40, visibility=0.95)  # left shoulder
+        pts[12] = SimpleNamespace(x=0.60, y=0.48, visibility=0.95)  # right shoulder lower -> tilt & shrug
+        pts[13] = SimpleNamespace(x=0.25, y=0.50, visibility=0.95)  # left elbow flared
+        pts[15] = SimpleNamespace(x=0.35, y=0.32, visibility=0.95)  # left wrist bent tightly
+        pts[14] = SimpleNamespace(x=0.60, y=0.60, visibility=0.95)  # right elbow down
+        pts[16] = SimpleNamespace(x=0.60, y=0.78, visibility=0.95)  # right wrist straight (~180 deg)
+        pts[23] = SimpleNamespace(x=0.42, y=0.75, visibility=0.95)
+        pts[24] = SimpleNamespace(x=0.58, y=0.75, visibility=0.95)
+
+        summary = build_anonymized_landmark_summary(pts, [11, 13, 15], min_visibility=0.5)
+        self.assertIsNotNone(summary["elbow_asymmetry_deg"])
+        self.assertGreater(summary["elbow_asymmetry_deg"], 20.0)
+        self.assertIsNotNone(summary["head_tilt_offset"])
+        self.assertGreater(abs(summary["head_tilt_offset"]), 0.28)
+
+        bad_json, _ = build_live_workout_context(
+            active_exercise={"id": "pull_up", "name": "Pull-ups"},
+            preview_meta=None,
+            preview_age_s=None,
+            session=None,
+            rep_status="",
+            coach_warning="",
+            telemetry=summary,
+            telemetry_age_s=1.0,
+        )
+        bad_ctx = json.loads(bad_json)
+        issues_joined = " | ".join(bad_ctx["detected_form_issues"])
+        self.assertIn("tilted", issues_joined)
+        self.assertIn("uneven", issues_joined)
+        self.assertIn("flaring", issues_joined)
+        self.assertIn("Head/neck", issues_joined)
+
+        clean = {
+            "detected": True,
+            "focus_angle_deg": 150.0,
+            "left_elbow_deg": 150.0,
+            "right_elbow_deg": 152.0,
+            "elbow_asymmetry_deg": 2.0,
+            "left_elbow_flare_deg": 12.0,
+            "right_elbow_flare_deg": 10.0,
+            "shoulder_shrug_ratio": 0.04,
+            "head_tilt_offset": 0.02,
+            "torso_tilt_deg": 2.0,
+            "spine_lean_deg": 3.0,
+        }
+        clean_json, _ = build_live_workout_context(
+            active_exercise={"id": "pull_up", "name": "Pull-ups"},
+            preview_meta=None,
+            preview_age_s=None,
+            session=None,
+            rep_status="",
+            coach_warning="",
+            telemetry=clean,
+            telemetry_age_s=1.0,
+        )
+        clean_ctx = json.loads(clean_json)
+        self.assertEqual(clean_ctx["detected_form_issues"], [])
+
+    def test_audio_in_gated_while_ai_or_speaker_busy_and_holdoff(self):
+        node = self._make_node()
+        node._gemini_online = True
+        pcm = UInt8MultiArray(data=[1, 2, 3, 4])
+
+        # 1. Blocked while _ai_speaking is True
+        node._ai_speaking = True
+        node._on_audio_in(pcm)
+        self.assertTrue(node._outbound_queue.empty())
+
+        # 2. Blocked while _speaker_busy is True and within 0.85s tail holdoff after False
+        node._ai_speaking = False
+        clock = [100.0]
+        with patch("trainerbot_rehab.laptop.gemini_live_node.time.monotonic", side_effect=lambda: clock[0]):
+            node._on_speaker_busy(Bool(data=True))   # t=100.0
+            clock[0] = 100.1
+            node._on_audio_in(pcm)                  # t=100.1 -> busy
+            self.assertTrue(node._outbound_queue.empty())
+            clock[0] = 100.5
+            node._on_speaker_busy(Bool(data=False))  # t=100.5 -> resets last_speaker_busy_ts
+            clock[0] = 100.9
+            node._on_audio_in(pcm)                   # t=100.9 -> within 0.85s holdoff
+            self.assertTrue(node._outbound_queue.empty())
+            clock[0] = 101.5
+            node._on_audio_in(pcm)                   # t=101.5 -> holdoff expired -> queued!
+            self.assertFalse(node._outbound_queue.empty())
+            kind, payload = node._outbound_queue.get_nowait()
+            self.assertEqual(kind, "audio")
+            self.assertEqual(payload, bytes([1, 2, 3, 4]))
 
 
 @unittest.skipUnless(HAS_CV2, "OpenCV + NumPy required for AutoLuminosity test")
