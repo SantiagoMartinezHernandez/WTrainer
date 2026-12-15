@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TurtleTrainer — 10-Feature Live Demo Video</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #e2e8f0;
+      --secondary-foreground: #0f172a;
+      color-scheme: light dark;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --background: #0b1120;
+        --card: #111827;
+        --border: #334155;
+        --foreground: #f8fafc;
+        --muted-foreground: #94a3b8;
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --secondary: #1e293b;
+        --secondary-foreground: #f8fafc;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --background: #0b1120;
+      --card: #111827;
+      --border: #334155;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --primary: #60a5fa;
+      --primary-foreground: #0b1120;
+      --secondary: #1e293b;
+      --secondary-foreground: #f8fafc;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .subtitle {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill.primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: transparent;
+    }
+    .pill:hover { opacity: 0.88; text-decoration: none; }
+    video {
+      width: 100%;
+      max-height: 68vh;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #000000;
+      display: block;
+    }
+    .chapters-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .chapter-btn {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color 0.15s ease;
+    }
+    .chapter-btn:hover, .chapter-btn.active {
+      border-color: var(--primary);
+    }
+    .chapter-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .cue {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--primary);
+    }
+    .chapter-desc {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="panel header">
+      <div>
+        <h1 class="title">TurtleTrainer — 10-Feature Live Demo Video</h1>
+        <p class="subtitle">Streaming H.264 720p web edition (`+faststart`) on GitHub Pages · Click any feature cue below to jump directly to that moment.</p>
+      </div>
+      <div class="actions">
+        <a class="pill primary" href="./index.html">Interactive ROS 2 Showcase</a>
+        <a class="pill" href="https://github.com/SantiagoMartinezHernandez/WTrainer/raw/main/documents/TurtleTrainerPolished.mp4">Download 1080p HD MP4</a>
+        <a class="pill" href="https://github.com/SantiagoMartinezHernandez/WTrainer">Back to GitHub Repo</a>
+        <button id="themeBtn" type="button" class="pill">Toggle Theme</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <video id="demoVideo" controls playsinline preload="auto" poster="https://raw.githubusercontent.com/SantiagoMartinezHernandez/WTrainer/main/documents/demo_poster.png">
+        <source src="./demo.mp4" type="video/mp4" />
+        Your browser does not support embedded MP4 playback.
+        <a href="./demo.mp4">Download demo.mp4</a>.
+      </video>
+
+      <div id="chaptersGrid" class="chapters-grid"></div>
+    </div>
+  </div>
+
+  <script>
+    const CHAPTERS = [
+      { cue: "0:12", sec: 12, title: "1. All-in-Robot Plug & Play", desc: "Capacitive touch tap -> boot chime + native Pi ROS 2 & Node-RED launch." },
+      { cue: "0:34", sec: 34, title: "2. Remote Drive & Tilt Control", desc: "Browser Forward/Reverse/Left/Right chassis & Camera Up/Down buttons." },
+      { cue: "0:48", sec: 48, title: "3. 20 Hz PID & LiDAR Auto-Framing", desc: "Shoulder tracking yaw + bidirectional 1.40 m LiDAR advance/retreat." },
+      { cue: "1:08", sec: 68, title: "4. UI / Voice & Offline Fallback", desc: "Speech & GUI share one command bus; Gemini Live or Vosk offline." },
+      { cue: "1:23", sec: 83, title: "5. On-Pi Computer Vision", desc: "MediaPipe Pose + AutoLuminosity lighting compensation directly on Pi." },
+      { cue: "1:30", sec: 90, title: "6. Honest Biomechanical AI Coaching", desc: "Flags real posture tilt/asymmetry from anonymized landmarks." },
+      { cue: "1:47", sec: 107, title: "7. Wake-Word & Echo Gate", desc: '"Hey turtle" wake-word + half-duplex speaker_busy suppression.' },
+      { cue: "2:05", sec: 125, title: "8. Visual Angle Gauge & Reps", desc: "Live arc degree gauge & deterministic ExerciseSet rep counter." },
+      { cue: "2:14", sec: 134, title: "9. Safety-First Stop & LiDAR", desc: "Dual UI/voice emergency stop + 0.90 m front / 0.40 m rear safety guards." },
+      { cue: "2:31", sec: 151, title: "10. PDF/JSON Reports & Clean Stop", desc: "Instant browser PDF report download + 3s touch hold LiDAR shutdown." },
+    ];
+
+    const video = document.getElementById("demoVideo");
+    const grid = document.getElementById("chaptersGrid");
+
+    CHAPTERS.forEach((ch, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chapter-btn";
+      btn.innerHTML = `
+        <div class="chapter-top">
+          <span>${ch.title}</span>
+          <span class="cue">${ch.cue}</span>
+        </div>
+        <div class="chapter-desc">${ch.desc}</div>
+      `;
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".chapter-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        video.currentTime = ch.sec;
+        video.play().catch(() => {});
+      });
+      grid.appendChild(btn);
+    });
+
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      if (cur === "dark") root.setAttribute("data-theme", "light");
+      else if (cur === "light") root.setAttribute("data-theme", "dark");
+      else {
+        const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        root.setAttribute("data-theme", prefersDark ? "light" : "dark");
+      }
+    });
+  </script>
+</body>
+</html>
