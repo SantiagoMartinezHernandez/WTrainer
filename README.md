@@ -1,38 +1,157 @@
-# TrainerBot on ProFab
+# TurtleTrainer (TrainerBot) — All-on-Pi Rehabilitation & Auto-Framing Robot
 
-Assaf's default dashboard page records **pull-ups, dips and seated forward leans**. Santi's page contains guided exercises, automatic framing, microphone controls and coach feedback. Both pages use the same Pi and camera. The laptop runs Node-RED in Docker and keeps Assaf's session reports. [Assaf's code and a walkthrough of one rep](exercise_app/README.md) · [How the robot connects](ARCHITECTURE.md)
+**ProFab / LearningLab HS 2026** — Developed by **Andres Santiago Martínez Hernández** & **Assaf Cohen**
 
-## 1. Build the laptop dashboard
+TurtleTrainer turns a TurtleBot3 Burger into a **fully standalone physical-therapy camera assistant** running natively on a Raspberry Pi 4 (4 GB RAM, ~1.3 GB used) with **zero external laptop compute required**. One shared USB camera + MediaPipe Pose stream drives both **Assaf's exercise counter, gauge, and PDF/JSON clinical reports** (`Page 1`) and **Santiago's custom 3D-mounted tilt camera, 20 Hz PID/LiDAR auto-framing, I2S audio/mic hardware, capacitive touch launcher, and hybrid Gemini Live / offline Vosk voice coaching** (`Page 1` & `Page 2`). Any phone, iPad, or laptop on the same Wi-Fi opens the unified dashboard at `http://tbot.local:1880/dashboard/page1`.
 
-On the **laptop**, use university Wi-Fi for this step. In PowerShell run `wsl -d Ubuntu-24.04` to open Ubuntu. Build the image from the current project folder. It contains both Node-RED pages and the report writer.
+- **Demo Video (10 Verified Features):** [TurtleTrainerPolished.mp4](documents/TurtleTrainerPolished.mp4)
+- **Final Presentation Deck:** [TrainerBot-ProFab-Assaf-and-Santiago.pptx](documents/TrainerBot-ProFab-Assaf-and-Santiago.pptx)
+- **Hardware Wiring & Pinout Guide:** [docs/WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)
+- **System & Exercise Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md) · [exercise_app/README.md](exercise_app/README.md)
+
+---
+
+## 10 Verified System Features (`TurtleTrainerPolished.mp4`)
+
+| # | Video Cue | Feature | Implementation Highlights |
+| :-: | :-: | --- | --- |
+| 1 | `0:12` | **All-in-Robot Plug & Play** | Tap the TTP223 capacitive sensor (`touch_launcher.py`) → boot chime plays, ROS 2 + Node-RED start natively on Pi, iPad opens `http://tbot.local:1880/dashboard/page1`. |
+| 2 | `0:34` | **Remote Drive & Tilt Control** | Responsive iPad/browser **Forward / Reverse / Left / Right / Stop** chassis buttons + **Camera Up / Camera Down** tilt commands for effortless setup. |
+| 3 | `0:48` | **20 Hz PID & LiDAR Auto-Framing** | Tracks both shoulders (`mid_x`, `mid_y`, width), turns wheels via PID yaw, tilts the camera smoothly on GPIO 12 HW PWM, and uses foreground-cluster LiDAR to both advance and retreat (`1.40 m` target). |
+| 4 | `1:08` | **UI / Voice Redundancy & Offline Fallback** | Speech commands and Node-RED buttons drive the same `/trainerbot/selected_game` → `/trainerbot/active_exercise` bus. On launch, `start_bot_auto.sh` probes internet for `2.5 s` and selects Gemini Live online or offline Vosk STT + cached UK/`espeak-ng` TTS. |
+| 5 | `1:23` | **On-Pi Computer Vision Routines** | MediaPipe Pose runs natively on Pi (`exercise_node.py` + `vision_pose_node.py`) for **Pull-ups**, **Dips**, **Seated Forward Lean**, and catalog guided routines (`exercise_catalog.json`), plus adaptive UVC + gamma/CLAHE lighting (`auto_luminosity.py`). |
+| 6 | `1:30` | **Biomechanical Hallmarks & Honest AI Coaching** | Reuses MediaPipe's 33 landmarks on `/trainerbot/anonymized_landmarks` to compute objective `detected_form_issues` (shoulder/torso tilt, spine lean, elbow asymmetry, head offset). Gemini Live flags real bad form (e.g., `16.5°` tilt) rather than giving false praise, without sharing raw private video by default. |
+| 7 | `1:47` | **Wake-Word & Echo Suppression** | Requires `"Hey turtle"` after `3 s` of conversational silence (ignoring stray room chatter), while half-duplex gating (`speaker_busy` + `0.85 s` holdoff + `0.90 s` ALSA PCM drain) prevents self-interruption and clipped speech. |
+| 8 | `2:05` | **Visual Angle Gauge & Rep Counting** | Whole-degree live arc gauge, MediaPipe overlay, and deterministic `ExerciseSet` completion state machine (`150° → ≤90° → 150°` arms; `≥85° → ≤65° → ≥85°` seated forward lean). |
+| 9 | `2:14` | **Safety-First Stop & Watchdogs** | Dual-path emergency/set stop (`"Hey turtle, stop training"` or **End session**), LiDAR `0.90 m` front / `0.40 m` rear safety guardrails, `0.25 m` manual floor check, and `1.8 s` loss-of-target timeout. |
+| 10 | `2:31–3:36` | **PDF/JSON Reports & Clean Power-Off** | Instant JSON + PDF generation (`exercise_report.js`) downloadable directly from any browser (`View PDF` / `All Reports` via `reports_http_middleware.js`), plus `3 s` capacitive touch hold → chime + `stop_system.sh` cleanly stopping ROS nodes and LiDAR motor. |
+
+---
+
+## All-on-Pi Standalone Architecture
+
+All perception, control, speech, and UI processes run concurrently inside **~1.3 GB RAM** on the Pi 4 (leaving ~2.4 GB headroom):
+
+```mermaid
+flowchart TD
+    TOUCH["TTP223 Touch Button (GPIO 17)"] -->|Tap: boot / 3s hold: stop| BOOT["start_bot_auto.sh · 2.5s Wi-Fi probe"]
+    BOOT -->|Online + API key / Offline| COACH_AI["gemini_live_node.py (Gemini Live or Vosk STT)"]
+    CAM["USB Camera + AutoLuminosity"] -->|/image_raw/compressed| EX["exercise_node.py (Assaf's CV + ExerciseSet)"]
+    CAM -->|/image_raw/compressed| VIS["vision_pose_node.py (Idle & Guided CV)"]
+    EX & VIS -->|/trainerbot/target_observation| PID["robot_pid_controller_node.py (20 Hz PID + LiDAR)"]
+    EX & VIS -->|/trainerbot/anonymized_landmarks| COACH_AI
+    MIC["INMP441 I2S Mic (GPIO 18/19/20)"] -->|speaker_busy + 0.85s holdoff| COACH_AI
+    COACH_AI -->|/trainerbot/coach_tts & audio_out| SPK["MAX98357A I2S Amp (GPIO 18/19/21)"]
+    PID -->|/cmd_vel| BASE["TurtleBot3 OpenCR + LDS-03 LiDAR"]
+    PID -->|/trainerbot/camera_tilt| SERVO["servo_node.py (GPIO 12 50Hz HW PWM)"]
+    EX -->|/trainerbot/exercises/preview & session| BRIDGE["rosbridge_websocket (:9090)"]
+    BRIDGE <-->|WebSocket| NR["Node-RED (:1880) + exercise_report.js + HTTP PDFs"]
+    NR <-->|HTTP over Wi-Fi| UI["Phone / iPad / Laptop Browser (tbot.local:1880)"]
+```
+
+### Key ROS 2 Topic Map
+
+| Topic | Type / Direction | Purpose |
+| --- | --- | --- |
+| `/image_raw/compressed` | `CompressedImage` (`usb_cam` → `exercise_node`, `vision_pose_node`) | Shared live JPEG camera stream (`640x480` MJPG + UVC auto-exposure/focus/WB). |
+| `/trainerbot/selected_game` | `String` (`Node-RED` → `rehab_coach_node`) | UI selection & action triggers (`pull_up`, `dip`, `core_reach`, `start_follower`, `stop_follower`, `suggest_routine`, `more_details`, `stop`). |
+| `/trainerbot/voice_command` | `String` (`gemini_live_node` → `rehab_coach_node`) | Parsed voice commands mirroring every dashboard button. |
+| `/trainerbot/active_exercise` | `String` JSON (`rehab_coach_node` → vision & PID nodes) | Authoritative active exercise + unique `selection_id` + stationary mode flag. |
+| `/trainerbot/target_observation` | `String` JSON (`exercise_node` / `vision_pose_node` → `robot_pid_controller_node`) | Normalized shoulder midpoint `(mid_x, mid_y)` and width gated by `selection_id`. |
+| `/trainerbot/anonymized_landmarks` | `String` JSON (`exercise_node` / `vision_pose_node` → `gemini_live_node`) | Privacy-preserving posture telemetry (elbow/hip angles, shoulder/torso tilt, elbow asymmetry, head offset). |
+| `/trainerbot/camera_tilt` | `Float32` (`robot_pid_controller_node` / UI → `servo_node`) | Smooth trapezoidal tilt setpoint for the GPIO 12 hardware PWM servo (`-45°` to `+45°`). |
+| `/trainerbot/follow_enable` / `follow_active` | `Bool` | Bidirectional auto-framing state sync between coach, UI, and PID controller. |
+| `/trainerbot/base_drive` | `String` / `Twist` | Manual iPad drive commands with watchdog release stop and LiDAR safety clamping. |
+| `/trainerbot/exercises/preview` | `String` JSON (`exercise_node` → Node-RED Page 1) | Annotated pose image + live joint angle. |
+| `/trainerbot/exercises/session` | `String` JSON (`exercise_node` → Node-RED Page 1) | Rep count, timestamps, and `finished` state trigger for `exercise_report.js` PDF + JSON export. |
+| `/trainerbot/mic_active` / `speaker_busy` | `Bool` | Voice activation toggle + hardware half-duplex echo suppression lock. |
+| `/trainerbot/user_transcript` / `coach_message` | `String` | Live STT transcription and coach feedback mirrored on both dashboard pages and TTS. |
+
+---
+
+## Hardware Fabrication & Wiring Summary
+
+Full pinout table and ASCII schematic: **[docs/WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)**.
+
+- **Mobile Base & Sensors:** TurtleBot3 Burger, OpenCR motor board, **LDS-03 LiDAR** (`/scan`), and **Raspberry Pi 4 (4 GB RAM)** running ROS 2 Jazzy.
+- **Custom 3D-Printed Camera Housing & Tilt Mount:** Houses the USB webcam and servo horn cleanly on top of the Burger deck *(final camera housing `.STL` CAD file to be added under `documents/` or `hardware/`)*. Driven via **50 Hz Linux sysfs hardware PWM0 (`GPIO 12`, Pin 32)** via [scripts/enable_hw_pwm.sh](scripts/enable_hw_pwm.sh) for zero-jitter tilt.
+- **I2S Digital Audio Pair:** **MAX98357A Class-D Amplifier** + 4 Ω speaker (`GPIO 18` BCLK, `GPIO 19` LRC, `GPIO 21` DIN) and **INMP441 I2S MEMS Microphone** (`3.3 V`, `GPIO 18` SCK, `GPIO 19` WS, `GPIO 20` SD).
+- **Capacitive Touch Launcher:** 3-pin **TTP223 touch sensor** powered at **3.3 V** (`Pin 17` VDD, `Pin 25` GND, `GPIO 17` / `Pin 11` OUT) for laptop-free boot and shutdown.
+- **5V 3×3 Breakout Bus:** Improvised power distribution rail splitting Pi Pins `2`/`4` (`5V`) + `GND` safely across the OpenCR connection, tilt servo `VCC`, and `MAX98357A` `VIN`.
+
+---
+
+## Quick Start — Plug-and-Play All-on-Pi Mode (Recommended)
+
+### 1. One-Time Setup on the Raspberry Pi
+
+```bash
+cd ~/turtlebot3_ws
+colcon build --packages-select trainerbot_rehab
+source install/setup.bash
+
+cd ~/turtlebot3_ws/src/trainerbot_rehab
+
+# 1) Enable zero-jitter Linux hardware PWM on GPIO 12 (reboot if prompted)
+bash scripts/enable_hw_pwm.sh
+
+# 2) Pre-cache offline Google UK TTS voices + local Vosk STT model (while on Wi-Fi)
+python3 scripts/precache_uk_voice.py --with-vosk
+
+# 3) Optional: add GEMINI_API_KEY for online Gemini Live coaching
+cp .env.example .env   # then edit .env with your key
+
+# 4) Install local Node-RED dashboard dependencies once
+bash scripts/start_dashboard_native.sh --install-only
+
+# 5) Install auto-boot systemd capacitive touch launcher
+bash scripts/install_touch_service.sh
+```
+
+> Pass `--entrance` to `install_touch_service.sh` if you want every tap to play the synthesized *"Final Countdown"* intro; otherwise a **short tap** plays a clean chime and boots `start_bot_auto.sh`, while a **3-second hold while idle** triggers the synth Easter egg and **3-second hold while running** cleanly shuts down ROS nodes + LiDAR (`stop_system.sh`).
+
+### 2. Daily Plug-and-Play Operation
+
+1. Power on the TurtleBot3 and wait ~20–30 s for the Pi boot ready chime.
+2. **Tap the TTP223 touch sensor** (or run `bash scripts/start_bot_auto.sh` over SSH).
+3. `start_bot_auto.sh` automatically checks `generativelanguage.googleapis.com` (2.5 s timeout):
+   - **Home / Wi-Fi with internet + `.env` key:** Gemini Live + Google UK TTS enabled (`ONLINE`).
+   - **ProFab / offline lab Wi-Fi:** automatically switches to local **Vosk STT** + cached UK/`espeak-ng` TTS (`OFFLINE`).
+4. Open **`http://tbot.local:1880/dashboard/page1`** (Assaf's Page 1) or **`http://tbot.local:1880/dashboard/santi`** (Santi's Page 2) on any phone, iPad, or laptop browser on the same Wi-Fi.
+5. **Victory / Entrance Riff standalone test:** `python3 scripts/victory_song.py` (plays the synthesized 80s brass + bass `"BOOOM!"` riff offline via `MAX98357A`).
+6. **Clean Shutdown:** Drive the bot back and **hold the capacitive touch button for 3 seconds** until the chime plays (or run `bash scripts/stop_system.sh`) so both ROS 2 nodes and the spinning LiDAR motor stop safely.
+
+---
+
+## Alternative Mode — Assaf's Lab Docker & SSH Tunnel Setup
+
+If you prefer Assaf's original ProFab lab architecture (Node-RED + report writer running inside Docker on the laptop over an SSH tunnel on ports `1882` / `29091`), follow the exact steps below:
+
+### 1. Build the laptop dashboard
+
+On the **laptop**, use university Wi-Fi for this step. In PowerShell run `wsl -d Ubuntu-24.04` to open Ubuntu:
 
 ```bash
 cd /mnt/c/dev/profab_project
 sudo docker build -f exercise_app/interface/Dockerfile -t trainerbot-ui:17 .
 ```
 
-## 2. Connect to the robot on ProFab
+### 2. Connect to the robot on ProFab
 
-End any home demo in its own terminal. If the temporary hotspot helper is open on the Pi, press **Ctrl+C** there. Boot the robot normally near ProFab using its saved Wi-Fi profile. On the **Pi**, log in as `ubuntu` and run `hostname -I`. On the **laptop**, switch Windows Wi-Fi to **ProFab** and stay on it even if Windows says “No internet”.
-
-In the **same laptop Ubuntu terminal** as step 1, enter the address shown on the Pi. The usual lab address is `192.168.1.108`. Enter the robot's Ubuntu password when SSH asks. The command should print `tbot`.
+Boot the robot on **ProFab**, run `hostname -I` on the Pi (usually `192.168.1.108`), switch Windows Wi-Fi to **ProFab**, and verify SSH:
 
 ```bash
 read -rp "Robot IP on ProFab: " ROBOT
 ssh -F tbot.ssh.conf "$ROBOT" hostname
 ```
 
-If SSH times out, recheck the Pi's address and the Windows Wi-Fi name. A host-key mismatch means the address answered with an unfamiliar identity. Confirm the robot's address and identity before transferring files.
-
-## 3. Install the current exercise code on the Pi
-
-**Laptop Ubuntu, in the same terminal.** The prepared lab archive on Assaf's laptop contains the updated ROS package and the camera model. Copy it over ProFab.
+### 3. Build the lab archive on the Pi (if deploying from tarball)
 
 ```bash
 scp -F tbot.ssh.conf .tmp/trainerbot-lab17.tar.gz "$ROBOT:~/"
 ```
 
-**On the Pi**, open a fresh terminal. Extract the archive into Assaf's lab workspace and build it using the existing ROS Jazzy and TurtleBot drivers. Santi's normal installation is in a different workspace.
+On the **Pi**:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -42,25 +161,13 @@ cd ~/trainerbot-assaf-lab || exit
 tar -xzf ~/trainerbot-lab17.tar.gz -C src/trainerbot_rehab &&
 colcon build --packages-select trainerbot_rehab
 source install/local_setup.bash
-ros2 pkg prefix trainerbot_rehab
-```
-
-Expect `1 package finished` and `/home/ubuntu/trainerbot-assaf-lab/install/trainerbot_rehab`. **In the same Pi terminal**, check the installed ROS packages and load the included pose model with system Python.
-
-```bash
-for pkg in turtlebot3_bringup turtlebot3_node usb_cam compressed_image_transport rosbridge_server rosapi; do ros2 pkg prefix "$pkg"; done
 export POSE_LANDMARKER_MODEL_PATH="$HOME/trainerbot-assaf-lab/src/trainerbot_rehab/models/pose_landmarker_lite.task"
 export TRAINERBOT_VISION_PYTHON=/usr/bin/python3
-"$TRAINERBOT_VISION_PYTHON" -c 'from exercise_app.exercises.exercise_node import ExerciseNode; from trainerbot_rehab.laptop.vision_pose_node import VisionPoseNode; from exercise_app.exercises.arm_tracking import create_pose_detector; create_pose_detector().close(); print("Camera model ready")'
 ```
 
-Look for a path for each ROS package and **Camera model ready**. If a package or import is missing, see the [Pi dependency notes](docs/WIRING_AND_SETUP.md#use-the-existing-exercise-camera-environment) before starting the demo.
+### 4. Start the 3-terminal Docker demo
 
-## Start the demo
-
-Keep three terminals open. End any previous robot launch in its own terminal first. The lab dashboard uses laptop ports `1882` and `29091` so you can distinguish it from the older dashboards. The robot uses loopback port `9090`.
-
-1. **Pi, in the same terminal as the model check.** Leave room for the camera tilt's startup sweep. This launch starts the base, camera, pose tracking, controller, coach, audio nodes and ROS bridge. Following starts paused. For subsequent runs, source ROS Jazzy, the TurtleBot workspace and this lab workspace again, along with any camera settings you needed above.
+1. **Pi terminal (ROS stack, offline mode):**
 
    ```bash
    export ROS_DOMAIN_ID=108
@@ -68,15 +175,15 @@ Keep three terminals open. End any previous robot launch in its own terminal fir
    ros2 launch trainerbot_rehab all_on_bot.launch.py start_following:=false
    ```
 
-   **For a camera-only first run**, add `bringup_base:=false` to that command if LiDAR is disconnected or you want to score reps before trying the wheels. With no other base launch running, the wheel driver stays off. The camera and its tilt servo still start. When ready for wheel tests, end the session, stop this launch with **Ctrl+C**, reconnect LiDAR while powered down and start the normal launch above.
+   *(Add `bringup_base:=false` for camera-only desk tests without wheels/LiDAR.)*
 
-2. **Laptop Ubuntu, in the same terminal as the transfer.** Once the Pi prints that rosbridge started on port 9090, open the SSH tunnel. Enter the robot's password. The terminal stays open while the connection is live.
+2. **Laptop Ubuntu terminal 1 (SSH tunnel):**
 
    ```bash
    bash connect_robot.sh "$ROBOT" 29091
    ```
 
-3. **Second laptop Ubuntu terminal.** Start the matching dashboard image. The container writes reports as user ID 1000.
+3. **Laptop Ubuntu terminal 2 (Node-RED Docker container):**
 
    ```bash
    cd /mnt/c/dev/profab_project
@@ -87,55 +194,29 @@ Keep three terminals open. End any previous robot launch in its own terminal fir
      trainerbot-ui:17 --port 1882 --settings /opt/exercise_app/interface/settings.js
    ```
 
-Open the [lab dashboard](http://127.0.0.1:1882/dashboard/page1). In the Docker terminal, look for `Robot ROS bridge` connected to `ws://127.0.0.1:29091`.
+Open **`http://127.0.0.1:1882/dashboard/page1`**. Reports are saved to `outputs/reports/` on **End session**. *(Or run `bash scripts/start_dashboard_native.sh --pi <IP> --lan` on the laptop to host the 2-page UI natively without Docker.)*
 
-### Test in the lab
+---
 
-1. **Camera and counter.** During a normal launch, choosing **Pull-ups** or **Dips** requests auto-framing and can move the robot. The camera-only launch above lets you check the score with the wheels off. Choose **Pull-ups**, keep one shoulder, elbow and wrist in frame, and straighten that arm to at least 150°. Bend to 90° or less, then straighten again. Expect one rep, a whole-degree gauge reading and an overlay. Repeat with only the other arm visible. A synchronized cycle with both arms visible should add one. Repeat for **Dips**.
-2. **Report.** Press **End session**. The preview clears after the set. Look for **Report saved** and open the matching PDF and JSON under `outputs/reports` on the laptop.
-3. **Forward lean.** Sit sideways to the camera with your shoulder, hip and knee visible and select **Seated Forward Lean**. The gauge shows the angle at your hip. An upright → lean → upright cycle such as 90° → 60° → 90° should add one rep. End the session to save the report.
-4. **LiDAR before wheel tests.** With LiDAR plugged in and the normal launch active, open another terminal on the Pi. Run `source /opt/ros/jazzy/setup.bash`, `export ROS_DOMAIN_ID=108`, then `ros2 topic echo /scan --once --field header --qos-reliability best_effort`. A header confirms a scan reached ROS. If it waits several seconds, press **Ctrl+C**. Without fresh scans, camera tracking can still tilt and turn the robot, but the follower holds forward/reverse speed at zero. Manual steps can still drive and have no LiDAR obstacle check. Use the camera-only launch until scans are available.
-5. **Drive and framing.** End the exercise. On clear floor space try **Forward**, **Reverse**, **Left**, **Right** and **Stop** one at a time. Press **Start Auto Framing** while facing the camera with both shoulders visible. Page 1 shows Santi's camera grid with **PI-PID: ON** once the controller enables following. Move to one side to check that the base turns toward you. Press **Pause Auto Framing** to stop wheel tracking. During a set, Page 1 keeps showing the exercise picture and gauge.
+## Complete Repository & File Map
 
-During Pull-ups or Dips, the camera should show the room even before anyone steps into view. One visible arm can score a rep. Auto-framing needs both shoulders. If the screen says **No camera update for 5 seconds**, check whether the Pi is producing pictures on `/image_raw/compressed` and then on `/trainerbot/exercises/preview`. A picture with **Pose tracking unavailable** means the camera is delivering images and the pose model needs attention.
+| Path | Role & Contents |
+| --- | --- |
+| `trainerbot_rehab/robot/` | On-robot hardware & control nodes: [robot_pid_controller_node.py](trainerbot_rehab/robot/robot_pid_controller_node.py) (20 Hz PID + LiDAR safety), [servo_node.py](trainerbot_rehab/robot/servo_node.py) (50 Hz HW/SW PWM trapezoidal tilt), [mic_node.py](trainerbot_rehab/robot/mic_node.py) (`INMP441` ALSA capture + AGC + echo gate), [speaker_node.py](trainerbot_rehab/robot/speaker_node.py) (`MAX98357A` / ALSA / `espeak-ng` + interrupt). |
+| `trainerbot_rehab/laptop/` | Coaching, pose & voice intelligence (now also run natively on Pi): [gemini_live_node.py](trainerbot_rehab/laptop/gemini_live_node.py) (Gemini Live WebSocket + Vosk fallback + honest posture prompts), [rehab_coach_node.py](trainerbot_rehab/laptop/rehab_coach_node.py), [vision_pose_node.py](trainerbot_rehab/laptop/vision_pose_node.py), [voice_commands.py](trainerbot_rehab/laptop/voice_commands.py). |
+| `trainerbot_rehab/common/` | Shared utilities: [joint_angles.py](trainerbot_rehab/common/joint_angles.py) (framing & anonymized posture hallmarks), [auto_luminosity.py](trainerbot_rehab/common/auto_luminosity.py) (UVC + <2 ms CLAHE/gamma normalizer), [pid.py](trainerbot_rehab/common/pid.py). |
+| `trainerbot_rehab/dashboard/` | Santi's guided Node-RED tab ([flows.json](trainerbot_rehab/dashboard/flows.json)). |
+| `exercise_app/` | Assaf's Page 1 exercise system: [exercise_node.py](exercise_app/exercises/exercise_node.py), [exercise_set.py](exercise_app/exercises/exercise_set.py), [arm_tracking.py](exercise_app/exercises/arm_tracking.py), [elbow_angle.py](exercise_app/exercises/elbow_angle.py), [forward_lean_angle.py](exercise_app/exercises/forward_lean_angle.py), [flows.json](exercise_app/interface/flows.json), [join_flows.js](exercise_app/interface/join_flows.js), [Dockerfile](exercise_app/interface/Dockerfile), [exercise_report.js](exercise_app/reports/exercise_report.js). |
+| `launch/` | ROS 2 launch definitions: [all_on_bot.launch.py](launch/all_on_bot.launch.py), [robot_bringup.launch.py](launch/robot_bringup.launch.py), [laptop_brain.launch.py](launch/laptop_brain.launch.py). |
+| `scripts/` | Deployment & utility scripts: [start_bot_auto.sh](scripts/start_bot_auto.sh), [touch_launcher.py](scripts/touch_launcher.py), [install_touch_service.sh](scripts/install_touch_service.sh), [enable_hw_pwm.sh](scripts/enable_hw_pwm.sh), [stop_system.sh](scripts/stop_system.sh), [reports_http_middleware.js](scripts/reports_http_middleware.js), [nodered_pi_settings.js](scripts/nodered_pi_settings.js), [precache_uk_voice.py](scripts/precache_uk_voice.py), [victory_song.py](scripts/victory_song.py), [start_dashboard_native.sh](scripts/start_dashboard_native.sh), [start_bot_standalone.sh](scripts/start_bot_standalone.sh), [check_pi_memory.sh](scripts/check_pi_memory.sh), [hardware_check.sh](scripts/hardware_check.sh). |
+| `config/` | Guided exercise catalog ([exercise_catalog.json](config/exercise_catalog.json)). |
+| `docs/` | Hardware schematic & Pi dependency notes ([WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)). |
+| `documents/` | Final presentation ([TrainerBot-ProFab-Assaf-and-Santiago.pptx](documents/TrainerBot-ProFab-Assaf-and-Santiago.pptx)), 10-feature showcase ([TurtleTrainerPolished.mp4](documents/TurtleTrainerPolished.mp4)), and upcoming 3D-printed camera housing `.STL` file *(pending final upload)*. |
+| `tests/` & `exercise_app/tests/` | Automated unit, integration, Gemini context, controller, and Node-RED dashboard tests. |
 
-## Use the controls
+---
 
-The dashboard menu switches between [Assaf's exercise page](http://127.0.0.1:1882/dashboard/page1) and [Santi's controls](http://127.0.0.1:1882/dashboard/santi). Starting another exercise switches the active set on the robot. Opening a page only changes what you see.
-
-- **Pull-ups and Dips.** The camera needs the shoulder, elbow and wrist of one arm through a complete straighten–bend–straighten cycle. Either arm can score a rep. The gauge shows the angle from a tracked arm. Selecting the exercise requests Santi's auto-framing. **Pause Auto Framing** pauses the wheels during the set, while tilt still centers the camera. Press **End session** when finished.
-- **Seated Forward Lean.** Position the camera to see either side of the seated person. The demo counts a rep when the angle between the torso and thigh starts at 85° or more, closes to 65° or less, then opens to 85° or more. For rehabilitation use, have a physiotherapist choose the supported setup and range for the person.
-- **Guided exercises on Santi's page.** Choosing left or right elbow flexion, seated shoulder raise, or seated core reach also requests auto-framing, so clear the floor before selecting one. Use **Pause PID** to pause automatic wheel movement during the set. Each exercise has its own joint, thresholds, form cues and target in the [catalog](config/exercise_catalog.json). Reaching the target or pressing **STOP EXERCISE** finishes the guided set.
-- **Manual drive.** Hold a direction to drive and release to stop. Forward moves toward the front of the TurtleBot chassis. Left and Right turn it in place. Manual input pauses auto framing. Use **Start Auto Framing** to resume it. Seated Forward Lean keeps the base and camera stationary.
-- **Voice and coach on Santi's page.** The microphone switch controls listening. Local recognition needs the offline speech model and a working mic. Voice exercise commands feed the same session as the buttons. Cloud coaching is opt-in and outside the offline demo.
-
-### Advanced Functionalities on the exercise page
-
-**Start Auto Framing** and **Pause Auto Framing** use Santi’s follower. It uses the camera to center a person and LiDAR for distance and obstacle checks. Seated Forward Lean keeps its fixed camera view. **Suggest me a routine (AI)** and **Give more details (AI)** ask the same coach as Santi’s page. With the offline launch above, the replies come from the robot’s built-in responses. **Toggle voice** controls the robot microphone. The separate **AI Voice** switch is reserved for a future independent voice control.
-
-To extend this section in Node-RED, open the **Exercises** tab. The four buttons publish `start_follower`, `stop_follower`, `suggest_routine`, and `more_details` on `/trainerbot/selected_game`. The microphone switch uses `/trainerbot/mic_active`. **Coach response** shows the latest text on `/trainerbot/coach_message`. Santi can send a reply to that topic to display it on both pages.
-
-## Read a report and finish
-
-Each completed rep updates the score on screen. Press **End session** or select a different exercise to finish the current set. Once the laptop receives the finished set, it saves the JSON and PDF together in `outputs/reports/`, even for a set with zero reps. The two files share the set’s ID. Rep duration measures time spent on the rep. The pause measures the gap before it, and the interval measures time between two completions. Camera images are used for the preview.
-
-Press **End session** while the dashboard is connected and wait for **Report saved** before closing it. Press the drive **Stop**, then **Ctrl+C** in the Pi launch, dashboard and SSH terminals. To run Santi's original version later, use his normal launch from a fresh terminal sourcing his workspace.
-
-## Change the dashboard
-
-Open the [lab Node-RED editor](http://127.0.0.1:1882/) on the laptop. Select the tab you edited, then choose **Export → Current flow**. Save Assaf's tab as [exercise_app/interface/flows.json](exercise_app/interface/flows.json) or Santi's tab as [trainerbot_rehab/dashboard/flows.json](trainerbot_rehab/dashboard/flows.json). Rebuild the dashboard image. A deploy inside the temporary container lasts until the container exits.
-
-### Recreate the offline Pi bundle after robot edits
-
-In **laptop Ubuntu**, run this from the repository root. Put the existing pose model in `models/pose_landmarker_lite.task`. The archive includes your local edits to tracked package files. After adding a new source file, stage it so `git ls-files` includes it. Copy and build the new archive as in step 3.
-
-```bash
-mkdir -p .tmp
-git ls-files -z -- setup.py setup.cfg package.xml resource launch config trainerbot_rehab exercise_app/__init__.py exercise_app/exercises ':!trainerbot_rehab/dashboard' |
-  tar -czf .tmp/trainerbot-lab17.tar.gz --null -T - models/pose_landmarker_lite.task
-```
-
-### Why these movements for people with paraplegia?
+## Why These Movements for People with Paraplegia?
 
 Jacobs, Nash and Rusinowski (2001) studied ten men with chronic, complete paraplegia in a 12-week resistance circuit. Their exercises included a **seated lat pulldown** and a **seated dip on a Rickshaw machine**. Strength on those stations increased by 23.2% and 30.2%, respectively. This supports including adapted upper-body pulling and pressing movements in the project. The study used machine resistance, so its results cannot establish that unassisted bar pull-ups or parallel-bar dips are suitable for an individual. [PubMed abstract](https://pubmed.ncbi.nlm.nih.gov/11323537/) · [Study results, Table 3](https://paulogentil.com/pdf/Circuit%20training%20provides%20cardiorespiratory%20and%20strength%20benefits%20in%20persons%20with%20paraplegia.pdf)
 
@@ -143,4 +224,4 @@ Cardús and colleagues (1989) measured the energy demands of chin-ups in a study
 
 For the dip counting rule, Kawabata and colleagues (2026) scored a parallel-bar dip when a wheelchair racer lowered from extended elbows to 90° and returned to extension. Their participants were competitive athletes with mixed impairments. TrainerBot uses 150° as a camera tolerance for extension. [Dip test protocol, page 5](https://journal.iusca.org/index.php/Journal/article/download/493/562#page=5)
 
-The score describes a **visible bend and return at the elbow**. A single camera cannot verify chin clearance, load, assistance or shoulder position. The two cutoffs are demo settings in [exercise_set.py](exercise_app/exercises/exercise_set.py). Select an exercise setup and range with the participant and their rehabilitation clinician before using the counter for rehabilitation.
+The score describes a **visible bend and return at the elbow** (or hip angle in Seated Forward Lean). A single camera cannot verify chin clearance, load, assistance or shoulder position. The cutoffs are prototype settings in [exercise_set.py](exercise_app/exercises/exercise_set.py); consult a rehabilitation clinician before using the counter clinically.

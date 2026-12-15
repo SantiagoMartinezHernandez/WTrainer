@@ -1,42 +1,57 @@
-# Santi's hardware notes
+# Hardware Wiring & Setup Guide
 
-The diagram below records the wiring from Santi's WTrainer snapshot. The lab robot already has device settings. Confirm the installed microphone, speaker and servo variant with Santi before changing physical connections. A passive speaker requires a suitable audio output or amplifier. Keep the INMP441 on 3.3 V and the PWM servo signal on GPIO 12 when using I2S.
+The diagram and table below document the assembled standalone **TurtleTrainer / TrainerBot** hardware on the Raspberry Pi 4 (4 GB RAM, TurtleBot3 Burger + LDS-03 LiDAR + custom 3D-printed tilt camera mount). Audio output runs digitally over I2S (`MAX98357A` Class-D amplifier) alongside the `INMP441` I2S microphone, freeing Pi hardware PWM0 (`GPIO 12`, Pin 32) for zero-jitter camera tilt control (`scripts/enable_hw_pwm.sh`). Keep the `INMP441` and `TTP223` capacitive touch sensor strictly on **3.3 V** logic.
 
 ### Wiring Diagram
 
 ```text
-                       Raspberry Pi 4 / 3B+ 40-Pin Header
+                       Raspberry Pi 4 40-Pin GPIO Header
                       +-----------------------------------+
-   3.3V (INMP441 VDD) |  1 (3.3V)            (5V)      2  | -> PAM8403 Amp 5V / Servo +5V
-                      |  3 (GPIO 2)          (5V)      4  |
-                      |  5 (GPIO 3)          (GND)     6  | -> Common GND (Mic + Amp + Servo)
+   3.3V (Mic + Touch) |  1 (3.3V)            (5V)      2  | -> 5V 3x3 Breakout Bus (OpenCR / Servo / MAX98357A)
+                      |  3 (GPIO 2)          (5V)      4  | -> 5V 3x3 Breakout Bus
+                      |  5 (GPIO 3)          (GND)     6  | -> Common GND (Mic + Amp + Servo + Touch)
                       |  7 (GPIO 4)          (TX)      8  |
                       |  9 (GND)             (RX)     10  |
-                      | 11 (GPIO 17)         (GPIO18) 12  | -> INMP441 SCK (I2S BCLK)
+   TTP223 Touch OUT   | 11 (GPIO 17)         (GPIO18) 12  | -> Shared I2S BCLK (INMP441 SCK + MAX98357A BCLK)
+                      | 13 (GPIO 27)         (GND)    14  | -> Common GND
+                      | 15 (GPIO 22)         (GPIO23) 16  |
+   TTP223 Touch VDD   | 17 (3.3V)            (GPIO24) 18  |
                       | ...                           ... |
-                      | 31 (GPIO 6)          (GPIO12) 32  | -> Servo Signal (PWM)
+                      | 25 (GND)             (GPIO8)  24  |
+                      | ...                           ... |
+                      | 31 (GPIO 6)          (GPIO12) 32  | -> Camera Tilt Servo Signal (Linux HW PWM0)
                       | 33 (GPIO 13)         (GND)    34  |
-                      | 35 (GPIO 19)         (GPIO16) 36  | -> Pin 35 = INMP441 WS (I2S LRCLK)
-                      | 37 (GPIO 26)         (GPIO20) 38  | -> Pin 38 = INMP441 SD (I2S Data)
-                      | 39 (GND)             (GPIO21) 40  |
+   I2S Frame Clock    | 35 (GPIO 19)         (GPIO16) 36  | -> Pin 35 = Shared I2S LRCLK / WS (Mic WS + Amp LRC)
+                      | 37 (GPIO 26)         (GPIO20) 38  | -> Pin 38 = INMP441 SD (I2S Data In)
+                      | 39 (GND)             (GPIO21) 40  | -> Pin 40 = MAX98357A DIN (I2S Data Out)
                       +-----------------------------------+
 
-   Pi 3.5 mm Audio Jack  --->  [PAM8403 3W 4Ω Mini Amp]  --->  APKLVSR 2-Wire Speaker (+ / -)
-    (Driverless ALSA)          (Powered from Pin 2 & 6)
+   Pi I2S Audio (GPIO 18/19/21) ---> [MAX98357A Class-D Amp] ---> 4Ω Speaker (+ / -)
+                                       (Powered from 5V 3x3 breakout bus)
+
+   5V 3x3 Improvised Breakout Bus: Distributes Pi Pins 2/4 (5V) + GND across
+   OpenCR / motor driver, Camera Tilt Servo VCC, and MAX98357A VIN cleanly.
 ```
 
 ### Pin-by-Pin Table
 
 | Component | Module Pin | Pi Connection | BCM / Port | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **INMP441 Mic** | `VDD` | Pin 1 | `3.3V` | **3.3V only** (never 5V) |
-| **INMP441 Mic** | `GND` | Pin 6 or 9 | `GND` | Common ground |
-| **INMP441 Mic** | `L/R` | Pin 6 or 9 | `GND` | Selects Left channel |
-| **INMP441 Mic** | `SCK` | Pin 12 | `GPIO 18` | I2S Bit Clock |
-| **INMP441 Mic** | `WS` | Pin 35 | `GPIO 19` | I2S Frame Clock |
-| **INMP441 Mic** | `SD` | Pin 38 | `GPIO 20` | I2S Data In |
-| **APKLVSR 2-Wire Speaker** | `+` / `-` | PAM8403 amplifier output `L+`/`L-` | Pi audio jack feeds the amplifier input | Confirm which amplifier is installed on the lab robot. |
-| **Camera PWM Servo** *(if not Dynamixel)* | Signal | Pin 32 | `GPIO 12` | `servo_type:=pwm` (`VCC` → Pin 4, `GND` → Pin 14) |
+| **5V 3×3 Breakout Bus** | Bus `+5V` / `GND` | Pins 2, 4 / Pin 6 | `5V` / `GND` | Splits 5 V rail safely across OpenCR, tilt servo, and `MAX98357A` |
+| **INMP441 I2S Mic** | `VDD` | Pin 1 | `3.3V` | **3.3 V only** (never 5 V) |
+| **INMP441 I2S Mic** | `GND` | Pin 6 or 9 | `GND` | Common ground |
+| **INMP441 I2S Mic** | `L/R` | Pin 6 or 9 | `GND` | Selects Left channel |
+| **INMP441 I2S Mic** | `SCK` | Pin 12 | `GPIO 18` | Shared I2S Bit Clock (`BCLK`) |
+| **INMP441 I2S Mic** | `WS` | Pin 35 | `GPIO 19` | Shared I2S Frame Clock (`LRCLK`) |
+| **INMP441 I2S Mic** | `SD` | Pin 38 | `GPIO 20` | I2S Data In (`arecord`) |
+| **MAX98357A Class-D Amp** | `VIN` / `GND` | 5V Breakout / Pin 6 | `5V` / `GND` | Powered via 5 V 3×3 breakout bus |
+| **MAX98357A Class-D Amp** | `BCLK` | Pin 12 | `GPIO 18` | Shared I2S Bit Clock |
+| **MAX98357A Class-D Amp** | `LRC` | Pin 35 | `GPIO 19` | Shared I2S Frame Clock |
+| **MAX98357A Class-D Amp** | `DIN` | Pin 40 | `GPIO 21` | I2S Data Out (`aplay`, VoiceHAT / I2S overlay) |
+| **Speaker** | `+` / `-` | `MAX98357A` screw terminal | Amp output | 4 Ω speaker driven by Class-D stage |
+| **TTP223 Touch Button** | `VDD` / `GND` | Pin 17 / Pin 25 | `3.3V` / `GND` | Use **3.3 V** so `OUT` stays Pi-safe 3.3 V logic |
+| **TTP223 Touch Button** | `OUT` | Pin 11 | `GPIO 17` | Tap to boot (`start_bot_auto.sh`), 3 s hold to stop (`stop_system.sh`) |
+| **Camera Tilt Servo** | Signal | Pin 32 | `GPIO 12` | Hardware PWM0 (`scripts/enable_hw_pwm.sh`); `VCC` → 5V Bus, `GND` → Pin 14 |
 
 ## Optional deployment choices
 
