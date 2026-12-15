@@ -1,0 +1,240 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" width="1160" height="660" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Inter, sans-serif">
+  <defs>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#9333ea"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Crisp Card Surface -->
+  <rect x="0" y="0" width="1160" height="660" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Column Backdrops -->
+  <g stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4" fill="#ffffff" fill-opacity="0.65">
+    <rect x="12" y="14" width="247" height="596" rx="12"/>
+    <rect x="302" y="14" width="257" height="596" rx="12"/>
+    <rect x="602" y="14" width="257" height="596" rx="12"/>
+    <rect x="902" y="14" width="246" height="596" rx="12"/>
+  </g>
+
+  <!-- Column Headers -->
+  <g fill="#0f172a" font-size="12" font-weight="700">
+    <text x="24" y="34">1. HARDWARE I/O</text>
+    <text x="314" y="34">2. PERCEPTION &amp; PID</text>
+    <text x="614" y="34">3. COACH &amp; VOICE AI</text>
+    <text x="914" y="34">4. BRIDGE &amp; WEB UI</text>
+  </g>
+  <g fill="#475569" font-size="12">
+    <text x="24" y="50">Pi GPIO · USB · I2S · Base</text>
+    <text x="314" y="50">MediaPipe Pose · 20 Hz Control</text>
+    <text x="614" y="50">State · Gemini Live · Vosk</text>
+    <text x="914" y="50">WS :9090 · HTTP :1880</text>
+  </g>
+
+  <!-- Connections (Edges) -->
+  <g fill="none" stroke-width="2">
+    <!-- Camera -> CV -->
+    <path d="M 253 188 C 280 188, 282 142, 308 142" stroke="#059669" marker-end="url(#arr-green)"/>
+    <path d="M 253 196 C 280 196, 282 295, 308 295" stroke="#059669" marker-end="url(#arr-green)"/>
+
+    <!-- LiDAR / PID / Servo -->
+    <path d="M 253 92 C 284 92, 275 462, 308 462" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+    <path d="M 308 504 C 276 504, 284 106, 253 106" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+    <path d="M 308 482 C 280 482, 280 280, 253 280" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+
+    <!-- CV -> PID (target_observation) -->
+    <path d="M 553 132 C 578 132, 578 446, 553 446" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+    <path d="M 553 310 C 570 310, 570 482, 553 482" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+
+    <!-- CV -> Gemini (anonymized landmarks) -->
+    <path d="M 553 158 C 584 158, 578 395, 608 395" stroke="#9333ea" marker-end="url(#arr-purple)"/>
+    <path d="M 553 338 C 578 338, 582 420, 608 420" stroke="#9333ea" marker-end="url(#arr-purple)"/>
+
+    <!-- Mic / Speaker <-> Gemini -->
+    <path d="M 253 372 C 420 372, 440 442, 608 442" stroke="#9333ea" stroke-opacity="0.72" marker-end="url(#arr-purple)"/>
+    <path d="M 608 468 C 445 508, 415 512, 253 468" stroke="#9333ea" stroke-opacity="0.72" marker-end="url(#arr-purple)"/>
+    <path d="M 18 464 C -2 464, -2 372, 18 372" stroke="#dc2626" marker-end="url(#arr-red)"/>
+
+    <!-- Gemini <-> Coach -->
+    <path d="M 853 386 C 878 386, 878 212, 853 212" stroke="#9333ea" marker-end="url(#arr-purple)"/>
+    <path d="M 608 228 C 440 246, 420 444, 253 456" stroke="#9333ea" stroke-opacity="0.65" marker-end="url(#arr-purple)"/>
+
+    <!-- Coach -> active_exercise -->
+    <path d="M 608 158 C 580 158, 580 120, 553 120" stroke="#d97706" marker-end="url(#arr-amber)"/>
+    <path d="M 608 184 C 580 184, 580 280, 553 280" stroke="#d97706" marker-end="url(#arr-amber)"/>
+    <path d="M 608 212 C 584 212, 584 520, 553 520" stroke="#2563eb" marker-end="url(#arr-blue)"/>
+
+    <!-- CV / Coach / AI -> Rosbridge -->
+    <path d="M 553 285 C 670 68, 790 126, 908 188" stroke="#059669" stroke-opacity="0.82" marker-end="url(#arr-green)"/>
+    <path d="M 853 190 C 882 190, 882 214, 908 214" stroke="#d97706" marker-end="url(#arr-amber)"/>
+    <path d="M 853 418 C 886 418, 880 242, 908 242" stroke="#9333ea" marker-end="url(#arr-purple)"/>
+
+    <!-- Rosbridge -> Node-RED -> Control -->
+    <path d="M 1025 276 L 1025 322" stroke="#d97706" marker-end="url(#arr-amber)"/>
+    <path d="M 908 358 C 880 358, 882 162, 853 162" stroke="#d97706" marker-end="url(#arr-amber)"/>
+    <path d="M 908 426 C 720 606, 680 568, 553 546" stroke="#2563eb" stroke-opacity="0.72" marker-end="url(#arr-blue)"/>
+    <path d="M 908 456 C 880 456, 880 468, 853 468" stroke="#9333ea" marker-end="url(#arr-purple)"/>
+  </g>
+
+  <!-- Column 1 Nodes -->
+  <g>
+    <!-- tb3_base -->
+    <rect x="18" y="64" width="235" height="74" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    <rect x="18" y="72" width="4" height="58" rx="2" fill="#2563eb"/>
+    <text x="30" y="86" font-size="13" font-weight="700" fill="#0f172a">turtlebot3_ros + lidar</text>
+    <text x="30" y="103" font-size="12" font-weight="600" fill="#2563eb">OpenCR · LDS-03</text>
+    <text x="30" y="121" font-size="12" fill="#475569">Wheels &amp; 360° LiDAR (/scan)</text>
+
+    <!-- usb_cam -->
+    <rect x="18" y="152" width="235" height="72" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+    <rect x="18" y="160" width="4" height="56" rx="2" fill="#059669"/>
+    <text x="30" y="174" font-size="13" font-weight="700" fill="#0f172a">usb_cam</text>
+    <text x="30" y="191" font-size="12" font-weight="600" fill="#059669">640×480 MJPG</text>
+    <text x="30" y="209" font-size="12" fill="#475569">Auto-exposure + autofocus</text>
+
+    <!-- servo_node -->
+    <rect x="18" y="238" width="235" height="72" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    <rect x="18" y="246" width="4" height="56" rx="2" fill="#2563eb"/>
+    <text x="30" y="260" font-size="13" font-weight="700" fill="#0f172a">servo_node</text>
+    <text x="30" y="277" font-size="12" font-weight="600" fill="#2563eb">GPIO 12 HW PWM</text>
+    <text x="30" y="295" font-size="12" fill="#475569">Smooth 50 Hz camera tilt</text>
+
+    <!-- mic_node -->
+    <rect x="18" y="324" width="235" height="76" rx="10" fill="#ffffff" stroke="#9333ea" stroke-width="1.6"/>
+    <rect x="18" y="332" width="4" height="60" rx="2" fill="#9333ea"/>
+    <text x="30" y="346" font-size="13" font-weight="700" fill="#0f172a">mic_node</text>
+    <text x="30" y="363" font-size="12" font-weight="600" fill="#9333ea">INMP441 I2S Mic</text>
+    <text x="30" y="381" font-size="12" fill="#475569">16 kHz PCM + AGC + echo gate</text>
+
+    <!-- speaker_node -->
+    <rect x="18" y="414" width="235" height="80" rx="10" fill="#ffffff" stroke="#9333ea" stroke-width="1.6"/>
+    <rect x="18" y="422" width="4" height="64" rx="2" fill="#9333ea"/>
+    <text x="30" y="436" font-size="13" font-weight="700" fill="#0f172a">speaker_node</text>
+    <text x="30" y="453" font-size="12" font-weight="600" fill="#9333ea">MAX98357A I2S Amp</text>
+    <text x="30" y="471" font-size="12" fill="#475569">24 kHz PCM + UK/espeak + chimes</text>
+
+    <!-- touch_launcher -->
+    <rect x="18" y="508" width="235" height="74" rx="10" fill="#ffffff" stroke="#dc2626" stroke-width="1.6"/>
+    <rect x="18" y="516" width="4" height="58" rx="2" fill="#dc2626"/>
+    <text x="30" y="530" font-size="13" font-weight="700" fill="#0f172a">touch_launcher.py</text>
+    <text x="30" y="547" font-size="12" font-weight="600" fill="#dc2626">TTP223 GPIO 17</text>
+    <text x="30" y="565" font-size="12" fill="#475569">Tap: boot · 3s hold: stop</text>
+  </g>
+
+  <!-- Column 2 Nodes -->
+  <g>
+    <!-- vision_pose_node -->
+    <rect x="308" y="88" width="245" height="114" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+    <rect x="308" y="96" width="4" height="98" rx="2" fill="#059669"/>
+    <text x="320" y="112" font-size="13" font-weight="700" fill="#0f172a">vision_pose_node</text>
+    <text x="320" y="129" font-size="12" font-weight="600" fill="#059669">MediaPipe Pose</text>
+    <text x="320" y="149" font-size="12" fill="#475569">Idle framing + guided angles</text>
+    <text x="320" y="167" font-size="12" fill="#475569">+ AutoLuminosity enhancer</text>
+
+    <!-- exercise_node -->
+    <rect x="308" y="232" width="245" height="146" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.6"/>
+    <rect x="308" y="240" width="4" height="130" rx="2" fill="#059669"/>
+    <text x="320" y="256" font-size="13" font-weight="700" fill="#0f172a">exercise_node</text>
+    <text x="320" y="273" font-size="12" font-weight="600" fill="#059669">CV + ExerciseSet Counter</text>
+    <text x="320" y="294" font-size="12" fill="#475569">Pull-ups · Dips · Seated Lean</text>
+    <text x="320" y="313" font-size="12" fill="#475569">Publishes preview, session &amp;</text>
+    <text x="320" y="331" font-size="12" fill="#475569">anonymized landmarks</text>
+
+    <!-- pid_controller -->
+    <rect x="308" y="410" width="245" height="162" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    <rect x="308" y="418" width="4" height="146" rx="2" fill="#2563eb"/>
+    <text x="320" y="434" font-size="13" font-weight="700" fill="#0f172a">robot_pid_controller_node</text>
+    <text x="320" y="451" font-size="12" font-weight="600" fill="#2563eb">20 Hz PID + LiDAR Safety</text>
+    <text x="320" y="472" font-size="12" fill="#475569">Yaw tracking, camera tilt &amp;</text>
+    <text x="320" y="490" font-size="12" fill="#475569">bidirectional 1.40 m LiDAR</text>
+    <text x="320" y="508" font-size="12" fill="#475569">(0.90 m front / 0.40 m rear)</text>
+  </g>
+
+  <!-- Column 3 Nodes -->
+  <g>
+    <!-- rehab_coach_node -->
+    <rect x="608" y="106" width="245" height="164" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+    <rect x="608" y="114" width="4" height="148" rx="2" fill="#d97706"/>
+    <text x="620" y="130" font-size="13" font-weight="700" fill="#0f172a">rehab_coach_node</text>
+    <text x="620" y="147" font-size="12" font-weight="600" fill="#d97706">Central Coordinator</text>
+    <text x="620" y="168" font-size="12" fill="#475569">Unifies UI buttons &amp; voice into</text>
+    <text x="620" y="186" font-size="12" fill="#475569">/trainerbot/active_exercise</text>
+    <text x="620" y="206" font-size="12" fill="#475569">+ exercise_catalog.json</text>
+
+    <!-- gemini_live_node -->
+    <rect x="608" y="310" width="245" height="205" rx="10" fill="#ffffff" stroke="#9333ea" stroke-width="1.6"/>
+    <rect x="608" y="318" width="4" height="189" rx="2" fill="#9333ea"/>
+    <text x="620" y="334" font-size="13" font-weight="700" fill="#0f172a">gemini_live_node</text>
+    <text x="620" y="351" font-size="12" font-weight="600" fill="#9333ea">Gemini Live WS / Vosk STT</text>
+    <text x="620" y="372" font-size="12" fill="#475569">Online AI coach OR offline Vosk</text>
+    <text x="620" y="390" font-size="12" fill="#475569">+ "Hey turtle" wake-word</text>
+    <text x="620" y="408" font-size="12" fill="#475569">+ posture hallmark prompt</text>
+    <text x="620" y="426" font-size="12" fill="#475569">+ /speaker_busy echo gate</text>
+  </g>
+
+  <!-- Column 4 Nodes -->
+  <g>
+    <!-- rosbridge -->
+    <rect x="908" y="162" width="234" height="114" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+    <rect x="908" y="170" width="4" height="98" rx="2" fill="#d97706"/>
+    <text x="920" y="186" font-size="13" font-weight="700" fill="#0f172a">rosbridge + rosapi</text>
+    <text x="920" y="203" font-size="12" font-weight="600" fill="#d97706">Loopback WS :9090</text>
+    <text x="920" y="224" font-size="12" fill="#475569">JSON WebSocket bridge between</text>
+    <text x="920" y="242" font-size="12" fill="#475569">ROS 2 topics &amp; Node-RED</text>
+
+    <!-- Node-RED -->
+    <rect x="908" y="322" width="234" height="175" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+    <rect x="908" y="330" width="4" height="159" rx="2" fill="#d97706"/>
+    <text x="920" y="346" font-size="13" font-weight="700" fill="#0f172a">Node-RED + Reports</text>
+    <text x="920" y="363" font-size="12" font-weight="600" fill="#d97706">HTTP :1880 (tbot.local)</text>
+    <text x="920" y="384" font-size="12" fill="#475569">Page 1: Exercises + PDF report</text>
+    <text x="920" y="402" font-size="12" fill="#475569">Page 2: Drive, Tilt &amp; AI Chat</text>
+    <text x="920" y="422" font-size="12" fill="#475569">Served to Phone / iPad / PC</text>
+  </g>
+
+  <!-- Key Topic Pill Annotations (cleanly placed, zero overlap) -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="515" y="64" width="166" height="22" rx="11" fill="#ffffff" stroke="#059669" stroke-width="1.2"/>
+    <text x="598" y="79" fill="#0f172a">/exercises/preview</text>
+
+    <rect x="524" y="556" width="208" height="22" rx="11" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+    <text x="628" y="571" fill="#0f172a">/base_drive · /camera_tilt</text>
+
+    <rect x="816" y="284" width="128" height="22" rx="11" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+    <text x="880" y="299" fill="#0f172a">/selected_game</text>
+
+    <rect x="332" y="384" width="168" height="22" rx="11" fill="#ffffff" stroke="#9333ea" stroke-width="1.2"/>
+    <text x="416" y="399" fill="#0f172a">/audio_in &amp; /tts_text</text>
+  </g>
+
+  <!-- Legend Footer -->
+  <g font-size="12" fill="#475569">
+    <rect x="24" y="628" width="14" height="5" rx="2.5" fill="#2563eb"/>
+    <text x="44" y="634">Auto-Framing &amp; Control</text>
+
+    <rect x="195" y="628" width="14" height="5" rx="2.5" fill="#059669"/>
+    <text x="215" y="634">Camera &amp; MediaPipe CV</text>
+
+    <rect x="372" y="628" width="14" height="5" rx="2.5" fill="#9333ea"/>
+    <text x="392" y="634">Voice &amp; Gemini AI</text>
+
+    <rect x="520" y="628" width="14" height="5" rx="2.5" fill="#d97706"/>
+    <text x="540" y="634">Coach &amp; Node-RED UI</text>
+
+    <rect x="692" y="628" width="14" height="5" rx="2.5" fill="#dc2626"/>
+    <text x="712" y="634">Safety / Touch Boot</text>
+
+    <text x="1142" y="634" text-anchor="end" font-weight="600" fill="#2563eb">Click diagram to open interactive ROS 2 viewer →</text>
+  </g>
+</svg>

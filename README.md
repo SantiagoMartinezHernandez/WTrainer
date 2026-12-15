@@ -4,10 +4,40 @@
 
 TurtleTrainer turns a TurtleBot3 Burger into a **fully standalone physical-therapy camera assistant** running natively on a Raspberry Pi 4 (4 GB RAM, ~1.3 GB used) with **zero external laptop compute required**. One shared USB camera + MediaPipe Pose stream drives both **Assaf's exercise counter, gauge, and PDF/JSON clinical reports** (`Page 1`) and **Santiago's custom 3D-mounted tilt camera, 20 Hz PID/LiDAR auto-framing, I2S audio/mic hardware, capacitive touch launcher, and hybrid Gemini Live / offline Vosk voice coaching** (`Page 1` & `Page 2`). Any phone, iPad, or laptop on the same Wi-Fi opens the unified dashboard at `http://tbot.local:1880/dashboard/page1`.
 
-- **Demo Video (10 Verified Features):** [TurtleTrainerPolished.mp4](documents/TurtleTrainerPolished.mp4)
+- **Live Interactive Web Showcase (GitHub Pages):** **[santiagomartinezhernandez.github.io/WTrainer](https://santiagomartinezhernandez.github.io/WTrainer/)**
+- **Live 10-Feature Demo Video:** [Watch `TurtleTrainerPolished.mp4`](https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/TurtleTrainerPolished.mp4) · [Direct Download](https://github.com/SantiagoMartinezHernandez/WTrainer/raw/main/documents/TurtleTrainerPolished.mp4)
+- **Interactive ROS 2 Nodes & Topics Viewer:** [Open Live Interactive HTML (`ros_architecture.html`)](https://santiagomartinezhernandez.github.io/WTrainer/ros_architecture.html) · [Source File](docs/ros_architecture.html)
 - **Final Presentation Deck:** [TrainerBot-ProFab-Assaf-and-Santiago.pptx](documents/TrainerBot-ProFab-Assaf-and-Santiago.pptx)
 - **Hardware Wiring & Pinout Guide:** [docs/WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)
 - **System & Exercise Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md) · [exercise_app/README.md](exercise_app/README.md)
+
+---
+
+## Project Showcase (Front & Center)
+
+### 1. Interactive ROS 2 Architecture Visualization (All-on-Pi)
+> GitHub strips interactive JavaScript inside Markdown READMEs for security — **click the diagram or buttons below to launch the live interactive web viewer on GitHub Pages** (filter by subsystem, hover topic lines, and click any node for exact ROS 2 publishers/subscribers and hardware bindings):
+
+[![Interactive ROS 2 Architecture — Click to Open Live Viewer](docs/ros_architecture_preview.svg)](https://santiagomartinezhernandez.github.io/WTrainer/ros_architecture.html)
+
+**[Launch Full Interactive Showcase (Video + ROS 2 Map)](https://santiagomartinezhernandez.github.io/WTrainer/)** · **[Open Interactive ROS 2 Map (`ros_architecture.html`)](https://santiagomartinezhernandez.github.io/WTrainer/ros_architecture.html)** · **[Static SVG](docs/ros_architecture_preview.svg)**
+
+### 2. Live 10-Feature Demo Video
+[![Watch TurtleTrainer 10-Feature Demo](documents/demo_poster.png)](https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/TurtleTrainerPolished.mp4)
+
+> **[Watch on GitHub (`TurtleTrainerPolished.mp4`)](https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/TurtleTrainerPolished.mp4)** · **[Direct MP4 Download](https://github.com/SantiagoMartinezHernandez/WTrainer/raw/main/documents/TurtleTrainerPolished.mp4)** · **[Play in Showcase Page](https://santiagomartinezhernandez.github.io/WTrainer/#demo-video)**
+
+### 3. Custom 3D-Printed Housings & Assembled Robot
+![TurtleTrainer Assembled 3D Housings Visual Approximation](documents/turtletrainer_assembled_preview.jpg)
+
+*Visual studio approximation of the assembled TurtleBot3 Burger wearing all five matte-black 3D-printed housings (`SupportCam_v2`, `camPole_v2`, `TouchPod_TTP223`, `MicPod_INMP441`, and `SpeakerPod_3W4Ohm`).*
+
+- **Ready-to-Print STL Files ([documents/3d_prints/](documents/3d_prints/)):**
+  - [SupportCam_v2.stl](documents/3d_prints/SupportCam_v2.stl) — Top/bottom Lego-tolerance snap bracket + open bottom HS-81 wire window + filleted camera forks
+  - [camPole_v2.stl](documents/3d_prints/camPole_v2.stl) — Servo-horn snap-fit arm & webcam mounting pole
+  - [TouchPod_TTP223.stl](documents/3d_prints/TouchPod_TTP223.stl) — Top-plate snap-fit housing for the TTP223 capacitive launcher button
+  - [MicPod_INMP441.stl](documents/3d_prints/MicPod_INMP441.stl) — Acoustic drum clip housing for the INMP441 I2S microphone
+  - [SpeakerPod_3W4Ohm.stl](documents/3d_prints/SpeakerPod_3W4Ohm.stl) — Rear/side slotted grille cradle for the 3W 4 Ω speaker
 
 ---
 
@@ -41,7 +71,7 @@ flowchart TD
     EX & VIS -->|/trainerbot/target_observation| PID["robot_pid_controller_node.py (20 Hz PID + LiDAR)"]
     EX & VIS -->|/trainerbot/anonymized_landmarks| COACH_AI
     MIC["INMP441 I2S Mic (GPIO 18/19/20)"] -->|speaker_busy + 0.85s holdoff| COACH_AI
-    COACH_AI -->|/trainerbot/coach_tts & audio_out| SPK["MAX98357A I2S Amp (GPIO 18/19/21)"]
+    COACH_AI -->|/trainerbot/tts_text & /audio_out| SPK["MAX98357A I2S Amp (GPIO 18/19/21)"]
     PID -->|/cmd_vel| BASE["TurtleBot3 OpenCR + LDS-03 LiDAR"]
     PID -->|/trainerbot/camera_tilt| SERVO["servo_node.py (GPIO 12 50Hz HW PWM)"]
     EX -->|/trainerbot/exercises/preview & session| BRIDGE["rosbridge_websocket (:9090)"]
@@ -74,7 +104,7 @@ flowchart TD
 Full pinout table and ASCII schematic: **[docs/WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)**.
 
 - **Mobile Base & Sensors:** TurtleBot3 Burger, OpenCR motor board, **LDS-03 LiDAR** (`/scan`), and **Raspberry Pi 4 (4 GB RAM)** running ROS 2 Jazzy.
-- **Custom 3D-Printed Camera Housing & Tilt Mount:** Houses the USB webcam and servo horn cleanly on top of the Burger deck *(final camera housing `.STL` CAD file to be added under `documents/` or `hardware/`)*. Driven via **50 Hz Linux sysfs hardware PWM0 (`GPIO 12`, Pin 32)** via [scripts/enable_hw_pwm.sh](scripts/enable_hw_pwm.sh) for zero-jitter tilt.
+- **Custom 3D-Printed Camera Housing & Tilt Mount:** Houses the USB webcam, HS-81 servo horn, and peripherals cleanly on top of the Burger waffle deck using our Lego-tolerance snap-fit CAD suite ([documents/3d_prints/](documents/3d_prints/)). Driven via **50 Hz Linux sysfs hardware PWM0 (`GPIO 12`, Pin 32)** via [scripts/enable_hw_pwm.sh](scripts/enable_hw_pwm.sh) for zero-jitter tilt.
 - **I2S Digital Audio Pair:** **MAX98357A Class-D Amplifier** + 4 Ω speaker (`GPIO 18` BCLK, `GPIO 19` LRC, `GPIO 21` DIN) and **INMP441 I2S MEMS Microphone** (`3.3 V`, `GPIO 18` SCK, `GPIO 19` WS, `GPIO 20` SD).
 - **Capacitive Touch Launcher:** 3-pin **TTP223 touch sensor** powered at **3.3 V** (`Pin 17` VDD, `Pin 25` GND, `GPIO 17` / `Pin 11` OUT) for laptop-free boot and shutdown.
 - **5V 3×3 Breakout Bus:** Improvised power distribution rail splitting Pi Pins `2`/`4` (`5V`) + `GND` safely across the OpenCR connection, tilt servo `VCC`, and `MAX98357A` `VIN`.
@@ -210,8 +240,8 @@ Open **`http://127.0.0.1:1882/dashboard/page1`**. Reports are saved to `outputs/
 | `launch/` | ROS 2 launch definitions: [all_on_bot.launch.py](launch/all_on_bot.launch.py), [robot_bringup.launch.py](launch/robot_bringup.launch.py), [laptop_brain.launch.py](launch/laptop_brain.launch.py). |
 | `scripts/` | Deployment & utility scripts: [start_bot_auto.sh](scripts/start_bot_auto.sh), [touch_launcher.py](scripts/touch_launcher.py), [install_touch_service.sh](scripts/install_touch_service.sh), [enable_hw_pwm.sh](scripts/enable_hw_pwm.sh), [stop_system.sh](scripts/stop_system.sh), [reports_http_middleware.js](scripts/reports_http_middleware.js), [nodered_pi_settings.js](scripts/nodered_pi_settings.js), [precache_uk_voice.py](scripts/precache_uk_voice.py), [victory_song.py](scripts/victory_song.py), [start_dashboard_native.sh](scripts/start_dashboard_native.sh), [start_bot_standalone.sh](scripts/start_bot_standalone.sh), [check_pi_memory.sh](scripts/check_pi_memory.sh), [hardware_check.sh](scripts/hardware_check.sh). |
 | `config/` | Guided exercise catalog ([exercise_catalog.json](config/exercise_catalog.json)). |
-| `docs/` | Hardware schematic & Pi dependency notes ([WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md)). |
-| `documents/` | Final presentation ([TrainerBot-ProFab-Assaf-and-Santiago.pptx](documents/TrainerBot-ProFab-Assaf-and-Santiago.pptx)), 10-feature showcase ([TurtleTrainerPolished.mp4](documents/TurtleTrainerPolished.mp4)), and upcoming 3D-printed camera housing `.STL` file *(pending final upload)*. |
+| `docs/` | Hardware schematic & GitHub Pages interactive showcase: [WIRING_AND_SETUP.md](docs/WIRING_AND_SETUP.md), [index.html](docs/index.html), [ros_architecture.html](docs/ros_architecture.html), [ros_architecture_preview.svg](docs/ros_architecture_preview.svg). |
+| `documents/` | Final presentation ([TrainerBot-ProFab-Assaf-and-Santiago.pptx](documents/TrainerBot-ProFab-Assaf-and-Santiago.pptx)), 10-feature showcase ([TurtleTrainerPolished.mp4](documents/TurtleTrainerPolished.mp4) + [demo_poster.png](documents/demo_poster.png)), assembled preview ([turtletrainer_assembled_preview.jpg](documents/turtletrainer_assembled_preview.jpg)), GitHub QR codes ([qr_github_repo.png](documents/qr_github_repo.png), [qr_github_repo_slide.png](documents/qr_github_repo_slide.png)), and ready-to-print STL housings ([3d_prints/](documents/3d_prints/)). |
 | `tests/` & `exercise_app/tests/` | Automated unit, integration, Gemini context, controller, and Node-RED dashboard tests. |
 
 ---

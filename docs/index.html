@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TurtleTrainer — On-Pi Rehabilitation &amp; Auto-Framing Robot</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #e2e8f0;
+      --secondary-foreground: #0f172a;
+      --chart-1: #2563eb;
+      --chart-2: #059669;
+      --chart-3: #9333ea;
+      --chart-4: #d97706;
+      --chart-5: #dc2626;
+      color-scheme: light dark;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --background: #0b1120;
+        --card: #111827;
+        --border: #334155;
+        --foreground: #f8fafc;
+        --muted-foreground: #94a3b8;
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --secondary: #1e293b;
+        --secondary-foreground: #f8fafc;
+        --chart-1: #60a5fa;
+        --chart-2: #34d399;
+        --chart-3: #c084fc;
+        --chart-4: #fbbf24;
+        --chart-5: #f87171;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --background: #0b1120;
+      --card: #111827;
+      --border: #334155;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --primary: #60a5fa;
+      --primary-foreground: #0b1120;
+      --secondary: #1e293b;
+      --secondary-foreground: #f8fafc;
+      --chart-1: #60a5fa;
+      --chart-2: #34d399;
+      --chart-3: #c084fc;
+      --chart-4: #fbbf24;
+      --chart-5: #f87171;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted-foreground);
+      max-width: 780px;
+    }
+    .nav-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .nav-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .nav-pill:hover { border-color: var(--primary); text-decoration: none; }
+    .nav-pill.primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: transparent;
+    }
+    .btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { opacity: 0.86; }
+    .hidden { display: none !important; }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .section-sub {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+    }
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding-bottom: 4px;
+      margin-bottom: 10px;
+    }
+    .filter-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--foreground);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: transparent;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    .svg-wrap { width: 100%; overflow-x: auto; }
+    #archSvg { min-width: 920px; width: 100%; height: auto; display: block; user-select: none; }
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      margin-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .legend-items { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 14px; height: 5px; border-radius: 999px; display: inline-block; }
+    .inspector-box {
+      margin-top: 12px;
+      padding: 14px;
+      border-radius: 10px;
+      background: var(--background);
+      border: 1px solid var(--border);
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 780px) {
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+    .mono-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mono-chip {
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--foreground);
+    }
+    .section-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted-foreground);
+      margin-bottom: 8px;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 960px) {
+      .two-col { grid-template-columns: 1fr; }
+    }
+    video, .preview-img {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      display: block;
+      background: #000000;
+    }
+    .stl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .stl-card {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--background);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .stl-card strong { font-size: 13px; }
+    .stl-card span { font-size: 12px; color: var(--muted-foreground); }
+    .node-card { cursor: pointer; transition: opacity 0.18s ease; }
+    .edge-path { fill: none; transition: opacity 0.18s ease, stroke-width 0.18s ease; cursor: pointer; }
+    .edge-label-group { pointer-events: none; transition: opacity 0.18s ease; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Hero -->
+    <header class="hero">
+      <div>
+        <h1 class="title">TurtleTrainer — On-Pi Rehabilitation &amp; Auto-Framing Robot</h1>
+        <p class="subtitle">
+          ProFab / LearningLab HS 2026 · Andres Santiago Martínez Hernández &amp; Assaf Cohen · All perception, PID tracking, MediaPipe exercise counting, voice AI, and Node-RED reporting running natively on a Raspberry Pi 4.
+        </p>
+        <div class="nav-row">
+          <a class="nav-pill primary" href="https://github.com/SantiagoMartinezHernandez/WTrainer">View GitHub Repository</a>
+          <a class="nav-pill" href="#ros-map">Interactive ROS 2 Map</a>
+          <a class="nav-pill" href="#demo-video">10-Feature Demo Video</a>
+          <a class="nav-pill" href="#housings">3D-Printed STLs</a>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button id="themeBtn" type="button" class="btn">Toggle Theme</button>
+        <button id="resetBtn" type="button" class="btn hidden">Clear Node Selection</button>
+      </div>
+    </header>
+
+    <!-- Section 1: Front & Center Interactive ROS 2 Architecture -->
+    <section id="ros-map" class="panel">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Interactive ROS 2 Nodes &amp; Topics Architecture</h2>
+          <p class="section-sub">Filter by subsystem, hover any connection line to preview ROS 2 topics, or click a node to inspect its full Pub/Sub contract.</p>
+        </div>
+        <a href="./ros_architecture.html" style="font-size:12px;font-weight:600;">Open standalone full-screen diagram &rarr;</a>
+      </div>
+
+      <div id="filterBar" class="filter-bar"></div>
+
+      <div class="svg-wrap">
+        <svg id="archSvg" viewBox="0 0 1160 645" role="img" aria-label="TurtleTrainer ROS 2 Architecture Diagram">
+          <defs id="svgDefs"></defs>
+          <g id="colHeadersLayer"></g>
+          <g id="edgesLayer"></g>
+          <g id="nodesLayer"></g>
+          <g id="edgeLabelsLayer"></g>
+        </svg>
+      </div>
+
+      <div class="legend-bar">
+        <div id="legendItems" class="legend-items"></div>
+        <div>Tip: Hover a line to preview topics · Click a node for full Pub/Sub inspection</div>
+      </div>
+
+      <div id="inspectorContent" class="inspector-box"></div>
+    </section>
+
+    <!-- Section 2 & 3: Video + Assembled Robot Showcase -->
+    <div class="two-col">
+      <section id="demo-video" class="panel">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">10-Feature Live Demo Video</h2>
+            <p class="section-sub">End-to-end demonstration captured on iPad + TurtleBot3 Burger (`TurtleTrainerPolished.mp4`).</p>
+          </div>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/raw/main/documents/TurtleTrainerPolished.mp4" style="font-size:12px;font-weight:600;">Download MP4 &rarr;</a>
+        </div>
+        <video controls preload="metadata" poster="https://raw.githubusercontent.com/SantiagoMartinezHernandez/WTrainer/main/documents/demo_poster.png">
+          <source src="https://raw.githubusercontent.com/SantiagoMartinezHernandez/WTrainer/main/documents/TurtleTrainerPolished.mp4" type="video/mp4" />
+          Your browser does not support embedded MP4 playback. <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/raw/main/documents/TurtleTrainerPolished.mp4">Download TurtleTrainerPolished.mp4</a>.
+        </video>
+      </section>
+
+      <section id="housings" class="panel">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Assembled Robot &amp; Custom 3D Housings</h2>
+            <p class="section-sub">Lego-tolerance snap-fit brackets &amp; pods for TurtleBot3 Burger waffle plates (visual studio approximation).</p>
+          </div>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/tree/main/documents/3d_prints" style="font-size:12px;font-weight:600;">Browse STLs &rarr;</a>
+        </div>
+        <img class="preview-img" src="https://raw.githubusercontent.com/SantiagoMartinezHernandez/WTrainer/main/documents/turtletrainer_assembled_preview.jpg" alt="TurtleTrainer assembled with all 5 3D-printed housings" />
+      </section>
+    </div>
+
+    <!-- Section 3b: Ready-to-Print STL Downloads -->
+    <section class="panel">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Ready-to-Print 3D STL Files (`documents/3d_prints/`)</h2>
+          <p class="section-sub">Direct binary `.stl` files printed and verified on the TurtleBot3 Burger top deck.</p>
+        </div>
+      </div>
+      <div class="stl-grid">
+        <div class="stl-card">
+          <strong>SupportCam_v2.stl</strong>
+          <span>Servo bracket + open wire window + filleted camera forks + Lego pegs</span>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/3d_prints/SupportCam_v2.stl">View / Download STL &rarr;</a>
+        </div>
+        <div class="stl-card">
+          <strong>camPole_v2.stl</strong>
+          <span>Servo-horn snap-fit arm &amp; webcam tilt pole</span>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/3d_prints/camPole_v2.stl">View / Download STL &rarr;</a>
+        </div>
+        <div class="stl-card">
+          <strong>TouchPod_TTP223.stl</strong>
+          <span>Snap-fit housing for the TTP223 capacitive launcher button</span>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/3d_prints/TouchPod_TTP223.stl">View / Download STL &rarr;</a>
+        </div>
+        <div class="stl-card">
+          <strong>MicPod_INMP441.stl</strong>
+          <span>Acoustic drum clip housing for the INMP441 I2S microphone</span>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/3d_prints/MicPod_INMP441.stl">View / Download STL &rarr;</a>
+        </div>
+        <div class="stl-card">
+          <strong>SpeakerPod_3W4Ohm.stl</strong>
+          <span>Slotted grille cradle for the 3W 4 &Omega; MAX98357A speaker</span>
+          <a href="https://github.com/SantiagoMartinezHernandez/WTrainer/blob/main/documents/3d_prints/SpeakerPod_3W4Ohm.stl">View / Download STL &rarr;</a>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const FILTERS = [
+      { id: "all", label: "All (Clean Overview)", colorVar: "--primary" },
+      { id: "framing", label: "Auto-Framing & Control", colorVar: "--chart-1" },
+      { id: "cv", label: "Exercises & CV", colorVar: "--chart-2" },
+      { id: "voice", label: "Voice & Gemini AI", colorVar: "--chart-3" },
+      { id: "ui", label: "Dashboard & Reports", colorVar: "--chart-4" },
+    ];
+
+    const COLUMNS = [
+      { idx: 0, x: 18, w: 235, title: "1. HARDWARE I/O", subtitle: "Pi GPIO · USB · I2S · Base" },
+      { idx: 1, x: 308, w: 245, title: "2. PERCEPTION & PID", subtitle: "MediaPipe Pose · 20 Hz Control" },
+      { idx: 2, x: 608, w: 245, title: "3. COACH & VOICE AI", subtitle: "State · Gemini Live · Vosk" },
+      { idx: 3, x: 908, w: 234, title: "4. BRIDGE & WEB UI", subtitle: "WS :9090 · HTTP :1880" },
+    ];
+
+    const NODES = [
+      {
+        id: "tb3_base", col: 0, y: 54, h: 78,
+        title: "turtlebot3_ros + lidar", badge: "OpenCR · LDS-03", sub: "Wheels & 360° LiDAR",
+        groups: ["framing", "ui"], colorVar: "--chart-1",
+        rate: "LiDAR ~5-10 Hz · Odom / Base",
+        hw: "OpenCR USB (/dev/ttyACM0) & LDS-03 (/dev/tb3_lidar)",
+        pubs: ["/scan", "/odom", "/battery_state", "/imu"],
+        subs: ["/cmd_vel"],
+      },
+      {
+        id: "usb_cam", col: 0, y: 148, h: 74,
+        title: "usb_cam", badge: "640×480 MJPG", sub: "Auto-exposure + autofocus",
+        groups: ["framing", "cv"], colorVar: "--chart-2",
+        rate: "10–15 FPS",
+        hw: "USB Webcam (/dev/video0) in camPole_v2",
+        pubs: ["/image_raw/compressed"],
+        subs: [],
+      },
+      {
+        id: "servo_node", col: 0, y: 238, h: 74,
+        title: "servo_node", badge: "GPIO 12 HW PWM", sub: "Smooth 50 Hz camera tilt",
+        groups: ["framing", "ui"], colorVar: "--chart-1",
+        rate: "50 Hz trapezoidal slew",
+        hw: "HS-81 Servo in SupportCam_v2",
+        pubs: [],
+        subs: ["/trainerbot/camera_tilt"],
+      },
+      {
+        id: "mic_node", col: 0, y: 328, h: 78,
+        title: "mic_node", badge: "INMP441 I2S Mic", sub: "16 kHz PCM + AGC + echo gate",
+        groups: ["voice"], colorVar: "--chart-3",
+        rate: "100 ms chunks (16 kHz)",
+        hw: "INMP441 (GPIO 18/19/20) in MicPod_INMP441",
+        pubs: ["/trainerbot/audio_in"],
+        subs: ["/trainerbot/mic_active", "/trainerbot/speaker_busy"],
+      },
+      {
+        id: "speaker_node", col: 0, y: 422, h: 82,
+        title: "speaker_node", badge: "MAX98357A I2S Amp", sub: "24 kHz PCM + UK/espeak + chimes",
+        groups: ["voice", "cv"], colorVar: "--chart-3",
+        rate: "24 kHz PCM + TTS queue",
+        hw: "MAX98357A + 4Ω speaker (GPIO 18/19/21) in SpeakerPod_3W4Ohm",
+        pubs: ["/trainerbot/speaker_busy"],
+        subs: ["/trainerbot/audio_out", "/trainerbot/tts_text", "/trainerbot/play_sound", "/trainerbot/audio_interrupt"],
+      },
+      {
+        id: "touch_launcher", col: 0, y: 520, h: 74,
+        title: "touch_launcher.py", badge: "TTP223 GPIO 17", sub: "Tap: boot · 3s hold: stop",
+        groups: ["ui"], colorVar: "--chart-5",
+        rate: "systemd background daemon",
+        hw: "TTP223 capacitive sensor (GPIO 17) in TouchPod_TTP223",
+        pubs: ["Shell: start_bot_auto.sh", "Shell: stop_system.sh"],
+        subs: [],
+      },
+      {
+        id: "vision_pose", col: 1, y: 82, h: 120,
+        title: "vision_pose_node", badge: "MediaPipe Pose", sub: "Idle auto-framing & guided routines",
+        groups: ["framing", "cv", "voice"], colorVar: "--chart-2",
+        rate: "Camera frame-driven + AutoLuminosity",
+        hw: "On-Pi CPU (Lite PoseLandmarker)",
+        pubs: ["/trainerbot/target_observation", "/trainerbot/anonymized_landmarks", "/trainerbot/elbow_angle_degrees"],
+        subs: ["/image_raw/compressed", "/trainerbot/active_exercise"],
+      },
+      {
+        id: "exercise_node", col: 1, y: 230, h: 150,
+        title: "exercise_node", badge: "CV + ExerciseSet", sub: "Pull-ups · Dips · Seated Forward Lean + live preview",
+        groups: ["cv", "framing", "ui", "voice"], colorVar: "--chart-2",
+        rate: "Camera frame-driven (~10–15 FPS)",
+        hw: "On-Pi CPU (MediaPipe Pose + angle state machine)",
+        pubs: [
+          "/trainerbot/target_observation",
+          "/trainerbot/anonymized_landmarks",
+          "/trainerbot/exercises/preview",
+          "/trainerbot/exercises/session",
+        ],
+        subs: ["/image_raw/compressed", "/trainerbot/active_exercise"],
+      },
+      {
+        id: "pid_controller", col: 1, y: 416, h: 162,
+        title: "robot_pid_controller_node", badge: "20 Hz PID + Safety", sub: "Yaw tracking, tilt & bidirectional 1.40 m LiDAR guard",
+        groups: ["framing", "ui"], colorVar: "--chart-1",
+        rate: "20 Hz control loop (1.8 s watchdog)",
+        hw: "On-Pi control law (0.90 m front / 0.40 m rear LiDAR limits)",
+        pubs: ["/cmd_vel", "/trainerbot/camera_tilt", "/trainerbot/follow_active", "/trainerbot/robot_ready"],
+        subs: [
+          "/trainerbot/target_observation",
+          "/scan",
+          "/trainerbot/follow_enable",
+          "/trainerbot/base_drive",
+          "/trainerbot/camera_tilt_step",
+          "/trainerbot/active_exercise",
+        ],
+      },
+      {
+        id: "rehab_coach", col: 2, y: 102, h: 168,
+        title: "rehab_coach_node", badge: "Central Coordinator", sub: "Unifies UI buttons & voice into authoritative exercise state",
+        groups: ["cv", "voice", "ui", "framing"], colorVar: "--chart-4",
+        rate: "Event-driven ROS 2 node",
+        hw: "Loads config/exercise_catalog.json",
+        pubs: [
+          "/trainerbot/active_exercise",
+          "/trainerbot/follow_enable",
+          "/trainerbot/coach_message",
+          "/trainerbot/coach_warning",
+          "/trainerbot/tts_text",
+          "/trainerbot/play_sound",
+          "/trainerbot/gemini_prompt",
+        ],
+        subs: ["/trainerbot/selected_game", "/trainerbot/voice_command", "/trainerbot/robot_ready"],
+      },
+      {
+        id: "gemini_live", col: 2, y: 312, h: 215,
+        title: "gemini_live_node", badge: "Gemini Live / Vosk", sub: 'Online AI coach OR offline Vosk + "Hey turtle" wake-word',
+        groups: ["voice", "ui"], colorVar: "--chart-3",
+        rate: "Real-time audio WS + offline fallback",
+        hw: "Wi-Fi check via start_bot_auto.sh (2.5 s probe)",
+        pubs: [
+          "/trainerbot/voice_command",
+          "/trainerbot/user_transcript",
+          "/trainerbot/coach_message",
+          "/trainerbot/audio_out",
+          "/trainerbot/tts_text",
+          "/trainerbot/play_sound",
+          "/trainerbot/audio_interrupt",
+        ],
+        subs: [
+          "/trainerbot/audio_in",
+          "/trainerbot/anonymized_landmarks",
+          "/trainerbot/mic_active",
+          "/trainerbot/speaker_busy",
+          "/trainerbot/active_exercise",
+          "/trainerbot/gemini_prompt",
+        ],
+      },
+      {
+        id: "rosbridge", col: 3, y: 158, h: 112,
+        title: "rosbridge + rosapi", badge: "Loopback :9090", sub: "JSON WebSocket bridge between ROS 2 and Node-RED",
+        groups: ["ui"], colorVar: "--chart-4",
+        rate: "5s WS ping / 20s timeout",
+        hw: "127.0.0.1:9090 on Pi",
+        pubs: ["Forwards UI commands to ROS 2"],
+        subs: ["Streams previews, transcripts, session & angles"],
+      },
+      {
+        id: "nodered_ui", col: 3, y: 318, h: 175,
+        title: "Node-RED + Reports", badge: "HTTP :1880", sub: "Page 1 Exercises + PDF/JSON reports · Page 2 Drive & AI",
+        groups: ["ui", "cv", "voice", "framing"], colorVar: "--chart-4",
+        rate: "Live Dashboard 2.0 (tbot.local:1880)",
+        hw: "exercise_report.js + reports_http_middleware.js → Browser",
+        pubs: ["/trainerbot/selected_game", "/trainerbot/base_drive", "/trainerbot/camera_tilt_step", "/trainerbot/mic_active"],
+        subs: ["/trainerbot/exercises/preview", "/trainerbot/exercises/session", "/trainerbot/elbow_angle_degrees", "/trainerbot/coach_message", "/trainerbot/user_transcript"],
+      },
+    ];
+
+    const EDGES = [
+      { id: "e_cam_vis", from: "usb_cam", to: "vision_pose", group: "cv", colorVar: "--chart-2", pill: "/image_raw/compressed", topics: ["/image_raw/compressed"], yOff: -12 },
+      { id: "e_cam_ex", from: "usb_cam", to: "exercise_node", group: "cv", colorVar: "--chart-2", pill: "/image_raw/compressed", topics: ["/image_raw/compressed"], yOff: 12 },
+      { id: "e_scan_pid", from: "tb3_base", to: "pid_controller", group: "framing", colorVar: "--chart-1", pill: "/scan (LiDAR)", topics: ["/scan"], yOff: -10 },
+      { id: "e_pid_base", from: "pid_controller", to: "tb3_base", group: "framing", colorVar: "--chart-1", pill: "/cmd_vel (20 Hz)", topics: ["/cmd_vel"], yOff: 12 },
+      { id: "e_pid_servo", from: "pid_controller", to: "servo_node", group: "framing", colorVar: "--chart-1", pill: "/camera_tilt", topics: ["/trainerbot/camera_tilt"], yOff: 0 },
+      { id: "e_vis_pid", from: "vision_pose", to: "pid_controller", group: "framing", colorVar: "--chart-1", pill: "/target_observation", topics: ["/trainerbot/target_observation"], yOff: -28 },
+      { id: "e_ex_pid", from: "exercise_node", to: "pid_controller", group: "framing", colorVar: "--chart-1", pill: "/target_observation", topics: ["/trainerbot/target_observation"], yOff: 18 },
+      { id: "e_vis_ai", from: "vision_pose", to: "gemini_live", group: "voice", colorVar: "--chart-3", pill: "/anonymized_landmarks", topics: ["/trainerbot/anonymized_landmarks"], yOff: -12 },
+      { id: "e_ex_ai", from: "exercise_node", to: "gemini_live", group: "voice", colorVar: "--chart-3", pill: "/anonymized_landmarks", topics: ["/trainerbot/anonymized_landmarks"], yOff: 14 },
+      { id: "e_mic_ai", from: "mic_node", to: "gemini_live", group: "voice", colorVar: "--chart-3", pill: "/audio_in (16 kHz)", topics: ["/trainerbot/audio_in"], yOff: -10 },
+      { id: "e_ai_spk", from: "gemini_live", to: "speaker_node", group: "voice", colorVar: "--chart-3", pill: "/audio_out · /tts_text · /play_sound", topics: ["/trainerbot/audio_out", "/trainerbot/tts_text", "/trainerbot/play_sound", "/trainerbot/audio_interrupt"], yOff: 16 },
+      { id: "e_spk_mic", from: "speaker_node", to: "mic_node", group: "voice", colorVar: "--chart-5", pill: "/speaker_busy (echo gate)", topics: ["/trainerbot/speaker_busy"], yOff: 0 },
+      { id: "e_ai_coach", from: "gemini_live", to: "rehab_coach", group: "voice", colorVar: "--chart-3", pill: "/voice_command", topics: ["/trainerbot/voice_command"], yOff: -16 },
+      { id: "e_coach_spk", from: "rehab_coach", to: "speaker_node", group: "voice", colorVar: "--chart-3", pill: "/tts_text · /play_sound", topics: ["/trainerbot/tts_text", "/trainerbot/play_sound"], yOff: 8 },
+      { id: "e_coach_state", from: "rehab_coach", to: "vision_pose", group: "cv", colorVar: "--chart-4", pill: "/active_exercise", topics: ["/trainerbot/active_exercise"], yOff: -18 },
+      { id: "e_coach_ex", from: "rehab_coach", to: "exercise_node", group: "cv", colorVar: "--chart-4", pill: "/active_exercise", topics: ["/trainerbot/active_exercise"], yOff: 4 },
+      { id: "e_coach_pid", from: "rehab_coach", to: "pid_controller", group: "framing", colorVar: "--chart-4", pill: "/follow_enable · /active_exercise", topics: ["/trainerbot/follow_enable", "/trainerbot/active_exercise"], yOff: 26 },
+      { id: "e_coach_ai", from: "rehab_coach", to: "gemini_live", group: "voice", colorVar: "--chart-4", pill: "/active_exercise · /gemini_prompt", topics: ["/trainerbot/active_exercise", "/trainerbot/gemini_prompt"], yOff: 16 },
+      { id: "e_ex_bridge", from: "exercise_node", to: "rosbridge", group: "ui", colorVar: "--chart-2", pill: "preview · session", topics: ["/trainerbot/exercises/preview", "/trainerbot/exercises/session"], yOff: -18 },
+      { id: "e_coach_bridge", from: "rehab_coach", to: "rosbridge", group: "ui", colorVar: "--chart-4", pill: "coach_msg · warning", topics: ["/trainerbot/coach_message", "/trainerbot/coach_warning"], yOff: -8 },
+      { id: "e_ai_bridge", from: "gemini_live", to: "rosbridge", group: "ui", colorVar: "--chart-3", pill: "transcript · coach_msg", topics: ["/trainerbot/user_transcript", "/trainerbot/coach_message"], yOff: 12 },
+      { id: "e_bridge_nr", from: "rosbridge", to: "nodered_ui", group: "ui", colorVar: "--chart-4", pill: "WebSocket :9090", topics: ["WebSocket ROS2 <-> Dashboard 2.0"], yOff: 0 },
+      { id: "e_nr_coach", from: "nodered_ui", to: "rehab_coach", group: "ui", colorVar: "--chart-4", pill: "/selected_game", topics: ["/trainerbot/selected_game"], yOff: -22 },
+      { id: "e_nr_pid", from: "nodered_ui", to: "pid_controller", group: "framing", colorVar: "--chart-1", pill: "/base_drive · tilt_step", topics: ["/trainerbot/base_drive", "/trainerbot/camera_tilt_step"], yOff: 28 },
+      { id: "e_nr_mic", from: "nodered_ui", to: "gemini_live", group: "ui", colorVar: "--chart-3", pill: "/mic_active", topics: ["/trainerbot/mic_active"], yOff: 32 },
+    ];
+
+    let activeFilter = "all";
+    let selectedNodeId = null;
+    let hoveredEdgeId = null;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const nodeMap = Object.fromEntries(NODES.map(n => [n.id, n]));
+    const colMap = Object.fromEntries(COLUMNS.map(c => [c.idx, c]));
+
+    function cssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#64748b";
+    }
+
+    function el(tag, attrs = {}, text = null) {
+      const node = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (text !== null) node.textContent = text;
+      return node;
+    }
+
+    function nodeRect(n) {
+      const c = colMap[n.col];
+      return { x: c.x, y: n.y, w: c.w, h: n.h, cx: c.x + c.w / 2, cy: n.y + n.h / 2 };
+    }
+
+    function computeEdgeGeom(e) {
+      const a = nodeRect(nodeMap[e.from]);
+      const b = nodeRect(nodeMap[e.to]);
+      const sameCol = nodeMap[e.from].col === nodeMap[e.to].col;
+      const forward = nodeMap[e.to].col > nodeMap[e.from].col;
+
+      if (sameCol) {
+        const goLeft = nodeMap[e.from].col === 0 || nodeMap[e.from].col === 3;
+        const xEdge = goLeft ? a.x : a.x + a.w;
+        const arc = goLeft ? -28 : 28;
+        const y1 = a.cy, y2 = b.cy;
+        return { d: `M ${xEdge} ${y1} C ${xEdge + arc} ${y1}, ${xEdge + arc} ${y2}, ${xEdge} ${y2}`, lx: xEdge + (goLeft ? -16 : 16), ly: (y1 + y2) / 2 };
+      }
+
+      if (forward) {
+        const x1 = a.x + a.w, y1 = a.cy + (e.yOff || 0) * 0.35;
+        const x2 = b.x, y2 = b.cy + (e.yOff || 0) * 0.35;
+        const dx = Math.max(45, (x2 - x1) * 0.48);
+        return { d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`, lx: (x1 + x2) / 2, ly: (y1 + y2) / 2 };
+      }
+
+      const x1 = a.x, y1 = a.cy + (e.yOff || 0) * 0.45;
+      const x2 = b.x + b.w, y2 = b.cy + (e.yOff || 0) * 0.45;
+      const span = Math.abs(x1 - x2);
+      const bendY = (e.yOff >= 0 ? 1 : -1) * (span > 220 ? 52 : 18);
+      const dx = Math.max(42, span * 0.38);
+      return { d: `M ${x1} ${y1} C ${x1 - dx} ${y1 + bendY}, ${x2 + dx} ${y2 + bendY}, ${x2} ${y2}`, lx: (x1 + x2) / 2, ly: (y1 + y2) / 2 + bendY * 0.72 };
+    }
+
+    function isNodeActive(n) {
+      if (selectedNodeId) {
+        if (n.id === selectedNodeId) return true;
+        return EDGES.some(e => (e.from === selectedNodeId && e.to === n.id) || (e.to === selectedNodeId && e.from === n.id));
+      }
+      return activeFilter === "all" || n.groups.includes(activeFilter);
+    }
+
+    function isEdgeActive(e) {
+      if (selectedNodeId) return e.from === selectedNodeId || e.to === selectedNodeId;
+      return activeFilter === "all" || e.group === activeFilter;
+    }
+
+    function renderFilters() {
+      const bar = document.getElementById("filterBar");
+      bar.innerHTML = "";
+      FILTERS.forEach(f => {
+        const active = activeFilter === f.id && !selectedNodeId;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `filter-pill${active ? " active" : ""}`;
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        dot.style.backgroundColor = active ? "currentColor" : cssVar(f.colorVar);
+        btn.appendChild(dot);
+        btn.appendChild(document.createTextNode(f.label));
+        btn.onclick = () => { selectedNodeId = null; activeFilter = f.id; renderAll(); };
+        bar.appendChild(btn);
+      });
+
+      const resetBtn = document.getElementById("resetBtn");
+      resetBtn.classList.toggle("hidden", !selectedNodeId);
+      resetBtn.onclick = () => { selectedNodeId = null; renderAll(); };
+    }
+
+    function renderLegend() {
+      const elLegend = document.getElementById("legendItems");
+      elLegend.innerHTML = "";
+      [
+        ["Auto-Framing & Control", "--chart-1"],
+        ["Camera & MediaPipe CV", "--chart-2"],
+        ["Voice & Gemini AI", "--chart-3"],
+        ["Coach & Node-RED UI", "--chart-4"],
+        ["Safety / Touch Boot", "--chart-5"],
+      ].forEach(([label, v]) => {
+        const item = document.createElement("span");
+        item.className = "legend-item";
+        const sw = document.createElement("span");
+        sw.className = "swatch";
+        sw.style.backgroundColor = cssVar(v);
+        item.appendChild(sw);
+        item.appendChild(document.createTextNode(label));
+        elLegend.appendChild(item);
+      });
+    }
+
+    function renderDiagram() {
+      const defs = document.getElementById("svgDefs");
+      const headers = document.getElementById("colHeadersLayer");
+      const edgesLayer = document.getElementById("edgesLayer");
+      const nodesLayer = document.getElementById("nodesLayer");
+
+      defs.innerHTML = "";
+      headers.innerHTML = "";
+      edgesLayer.innerHTML = "";
+      nodesLayer.innerHTML = "";
+
+      ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--primary"].forEach(cv => {
+        const id = "arr-" + cv.replace("--", "");
+        const m = el("marker", {
+          id, viewBox: "0 0 10 10", refX: "8.5", refY: "5",
+          markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse"
+        });
+        m.appendChild(el("path", { d: "M 0 1.5 L 8.5 5 L 0 8.5 z", fill: cssVar(cv) }));
+        defs.appendChild(m);
+      });
+
+      COLUMNS.forEach(c => {
+        headers.appendChild(el("rect", {
+          x: c.x - 6, y: 8, width: c.w + 12, height: 618, rx: 12,
+          fill: cssVar("--background"), opacity: "0.55",
+          stroke: cssVar("--border"), "stroke-width": "1", "stroke-dasharray": "4 4"
+        }));
+        headers.appendChild(el("text", { x: c.x + 6, y: 26, "font-size": "12", "font-weight": "700", fill: cssVar("--foreground") }, c.title));
+        headers.appendChild(el("text", { x: c.x + 6, y: 42, "font-size": "12", fill: cssVar("--muted-foreground") }, c.subtitle));
+      });
+
+      const showLabelsMode = selectedNodeId !== null || activeFilter !== "all";
+      EDGES.forEach(e => {
+        const g = computeEdgeGeom(e);
+        const active = isEdgeActive(e);
+        const isHov = hoveredEdgeId === e.id;
+        const path = el("path", {
+          d: g.d, class: "edge-path", stroke: cssVar(e.colorVar),
+          "stroke-width": isHov ? "3" : (active ? (showLabelsMode ? "2.3" : "1.8") : "1.2"),
+          opacity: isHov ? "1" : (active ? (showLabelsMode ? "0.92" : "0.55") : "0.10"),
+          "marker-end": "url(#arr-" + e.colorVar.replace("--", "") + ")",
+        });
+        path.addEventListener("mouseenter", () => { hoveredEdgeId = e.id; renderLabelsOnly(); });
+        path.addEventListener("mouseleave", () => { hoveredEdgeId = null; renderLabelsOnly(); });
+        path.addEventListener("click", () => { hoveredEdgeId = hoveredEdgeId === e.id ? null : e.id; renderLabelsOnly(); });
+        edgesLayer.appendChild(path);
+      });
+
+      NODES.forEach(n => {
+        const r = nodeRect(n);
+        const active = isNodeActive(n);
+        const isSel = selectedNodeId === n.id;
+        const accent = cssVar(n.colorVar);
+        const grp = el("g", { class: "node-card", opacity: active ? "1" : "0.22" });
+
+        grp.appendChild(el("rect", {
+          x: r.x, y: r.y, width: r.w, height: r.h, rx: 10,
+          fill: cssVar("--card"),
+          stroke: isSel ? cssVar("--primary") : (active ? accent : cssVar("--border")),
+          "stroke-width": isSel ? "2.5" : "1.5",
+        }));
+        grp.appendChild(el("rect", { x: r.x, y: r.y + 8, width: 4, height: r.h - 16, rx: 2, fill: accent }));
+        grp.appendChild(el("text", { x: r.x + 12, y: r.y + 22, "font-size": "13", "font-weight": "700", fill: cssVar("--foreground") }, n.title));
+        grp.appendChild(el("text", { x: r.x + 12, y: r.y + 39, "font-size": "12", "font-weight": "600", fill: accent }, n.badge));
+
+        const words = n.sub.split(" ");
+        let line1 = "", line2 = "";
+        words.forEach(w => {
+          if ((line1 + " " + w).trim().length <= 30 && !line2) line1 = (line1 + " " + w).trim();
+          else line2 = (line2 + " " + w).trim();
+        });
+        grp.appendChild(el("text", { x: r.x + 12, y: r.y + 57, "font-size": "12", fill: cssVar("--muted-foreground") }, line1));
+        if (line2 && r.h >= 82) {
+          grp.appendChild(el("text", { x: r.x + 12, y: r.y + 73, "font-size": "12", fill: cssVar("--muted-foreground") }, line2));
+        }
+        grp.addEventListener("click", () => { selectedNodeId = (selectedNodeId === n.id) ? null : n.id; renderAll(); });
+        nodesLayer.appendChild(grp);
+      });
+
+      renderLabelsOnly();
+    }
+
+    function renderLabelsOnly() {
+      const labelsLayer = document.getElementById("edgeLabelsLayer");
+      labelsLayer.innerHTML = "";
+      const showLabelsMode = selectedNodeId !== null || activeFilter !== "all";
+
+      EDGES.forEach(e => {
+        const isHov = hoveredEdgeId === e.id;
+        const active = isEdgeActive(e);
+        if (!isHov && !(showLabelsMode && active)) return;
+
+        const g = computeEdgeGeom(e);
+        const text = isHov ? e.topics.join(" · ") : e.pill;
+        const estW = Math.max(90, text.length * 6.8 + 18);
+        const lx = Math.max(estW / 2 + 8, Math.min(1152 - estW / 2, g.lx));
+        const ly = Math.max(18, Math.min(622, g.ly));
+
+        const lblGrp = el("g", { class: "edge-label-group" });
+        lblGrp.appendChild(el("rect", {
+          x: lx - estW / 2, y: ly - 11, width: estW, height: 22, rx: 11,
+          fill: cssVar("--background"), stroke: cssVar(e.colorVar), "stroke-width": isHov ? "1.6" : "1.1",
+        }));
+        lblGrp.appendChild(el("text", {
+          x: lx, y: ly + 4, "text-anchor": "middle", "font-size": "12", "font-weight": "600",
+          fill: cssVar("--foreground"), "font-family": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        }, text));
+        labelsLayer.appendChild(lblGrp);
+      });
+    }
+
+    function renderInspector() {
+      const box = document.getElementById("inspectorContent");
+      if (!selectedNodeId) {
+        const fObj = FILTERS.find(f => f.id === activeFilter);
+        const activeNodes = NODES.filter(isNodeActive);
+        box.innerHTML = `
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:700;">View: ${fObj.label} (${activeNodes.length} active nodes)</div>
+              <div style="font-size:12.5px;color:var(--muted-foreground);margin-top:4px;">
+                All nodes run concurrently inside ~1.3 GB RAM on the Pi 4. Click any node above to inspect its exact ROS 2 topics, frequency, and connected hardware.
+              </div>
+            </div>
+            <div class="mono-chips">
+              <span class="mono-chip">ROS_DOMAIN_ID=108</span>
+              <span class="mono-chip">tbot.local:1880/dashboard/page1</span>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const n = nodeMap[selectedNodeId];
+      const pubBadges = n.pubs.length ? n.pubs.map(t => `<span class="mono-chip">${t}</span>`).join("") : `<span style="font-size:12px;color:var(--muted-foreground)">None</span>`;
+      const subBadges = n.subs.length ? n.subs.map(t => `<span class="mono-chip">${t}</span>`).join("") : `<span style="font-size:12px;color:var(--muted-foreground)">None (source node)</span>`;
+
+      box.innerHTML = `
+        <div class="inspector-grid">
+          <div>
+            <div style="font-size:14px;font-weight:700;">${n.title}</div>
+            <div style="font-size:12px;font-weight:600;margin-top:2px;color:${cssVar(n.colorVar)}">${n.badge}</div>
+            <p style="font-size:12.5px;color:var(--muted-foreground);margin:8px 0;">${n.sub}</p>
+            <div style="font-size:12px;color:var(--muted-foreground);line-height:1.6;">
+              <div><strong style="color:var(--foreground);">Rate:</strong> ${n.rate}</div>
+              <div><strong style="color:var(--foreground);">Hardware:</strong> ${n.hw}</div>
+            </div>
+          </div>
+          <div>
+            <div class="section-kicker">Publishes</div>
+            <div class="mono-chips">${pubBadges}</div>
+          </div>
+          <div>
+            <div class="section-kicker">Subscribes</div>
+            <div class="mono-chips">${subBadges}</div>
+          </div>
+        </div>`;
+    }
+
+    function renderAll() {
+      renderFilters();
+      renderLegend();
+      renderDiagram();
+      renderInspector();
+    }
+
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      if (cur === "dark") root.setAttribute("data-theme", "light");
+      else if (cur === "light") root.setAttribute("data-theme", "dark");
+      else {
+        const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        root.setAttribute("data-theme", prefersDark ? "light" : "dark");
+      }
+      renderAll();
+    });
+
+    if (window.matchMedia) {
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
+    }
+    renderAll();
+  </script>
+</body>
+</html>
